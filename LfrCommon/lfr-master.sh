@@ -54,11 +54,9 @@ _lfrMasterRefs() {
 	fi
 }
 
-# Echo the clone to read master from. The EE clone is shallow (its master starts
-# on 2026-08-24), so a key merged before that shows as NOT merged there. The
-# master hashes are the same in the two clones, so read the main clone instead.
-# Both clones have a shallow file, so the test is the same upstream/master, not
-# --is-shallow-repository of the main clone.
+# Echo the clone to read master from. In a shallow clone, an old key shows as
+# NOT merged. The master hashes are the same in the two clones, so read the main
+# clone instead. Both clones are full since 2026-11-30: this is a fallback.
 _lfrMasterDir() {
 	local dir="${1:?_lfrMasterDir: no dir}" full head
 
