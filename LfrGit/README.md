@@ -32,9 +32,9 @@ cp lfr-git.local.conf.example lfr-git.local.conf
 | `lfrGitSync [org]` | `lfrgs` | `gh repo sync <org>/liferay-portal --source <upstream>/liferay-portal`. `org` defaults to `LFR_GIT_FORK_ORG`. |
 | `lfrGitSyncEE [org]` | `lfrgse` | Same for `liferay-portal-ee` master. |
 | `lfrGitRebase [N]` | `lfrgr` | `git rebase -i HEAD~N` (N defaults to 20). |
-| `lfrGitRebaseOnto [target]` | `lfrgro` | Replay only the current branch's own commits onto `target` (default `upstream/master`), dropping the mirror history it was rebased onto in between. The fix for a branch that ended up on `masterBrian` and belongs on `master`. Local changes are stashed and put back on top. Updates no mirror and syncs no fork. |
+| `lfrGitRebaseOnto [target]` | `lfrgro` | Replay only the current branch's own commits onto `target` (default `upstream/master`), dropping the mirror history it was rebased onto in between. The fix for a branch that ended up on `masterBrian` and belongs on `master`. Local changes are stashed and put back on top. Updates no mirror and syncs no fork. It uses the same base rules as `lfrGitUpdateMaster -r` (see "Release and patch branches"): a release branch goes only onto its release, and a patch or build patch branch is not rebased. |
 | `lfrGitRebaseStack [-n] [-f]` | `lfrgrs` | Rebase each pull of a stack (`git config branch.<b>.lfrStack`, set with `worktree-scope.py --set-stack`) onto the new head of the pull below it. It uses `git rebase --onto` from the base in `lfrScopeBase`, then records the new base. Use it, not a plain rebase, when a lower pull changed: a plain rebase replays the old copies of its commits. `-n` only lists the commits. It pushes nothing. It replays only the commits above `lfrScopeBase`. If that base is not an old head of the pull below and holds commits that the pull below does not have, it stops and lists them, since the rebase would drop them. `-f` rebases all the same. Before each rebase it saves the old head in `backup/<branch>-pre-stack-<time>` and prints the restore commands. Each run writes a log in `LfrGit/logs/<worktree>/<worktree>_rebase-stack_<time>.log`, deleted after 30 days. |
-| `lfrGitUpdateMaster [-r] [-a] [-f] [-o] [-p] [rebase-target]` | `lfrgum` | Update each mirror configured in `LFR_GIT_MASTER_MIRRORS` from its `<remote>/master` (e.g. `master` from upstream, `masterBrian` from brian) and sync the team fork; `-r` rebases the current branch onto a target (default `upstream/master`, or pass a remote/branch), `-a` rebases the branch of every worktree instead (implies `-r`, not with `-p`), `-f` forces the rebase (implies `-r`), `-o` cuts at the branch's own fork point (implies `-r`), `-p` force-pushes it after (implies `-r`). A target without `-r` is an error. Local changes are stashed and put back around the rebase. | Each run writes a log to `LfrGit/logs/<worktree>/<worktree>_update-master_<time>.log` with each branch it moved, deleted after 30 days.
+| `lfrGitUpdateMaster [-r] [-a] [-f] [-o] [-p] [rebase-target]` | `lfrgum` | Update each mirror configured in `LFR_GIT_MASTER_MIRRORS` from its `<remote>/master` (e.g. `master` from upstream, `masterBrian` from brian) and sync the team fork; `-r` rebases the current branch onto a target (default `upstream/master`, or pass a remote/branch), `-a` rebases the branch of every worktree instead (implies `-r`, not with `-p`), `-f` forces the rebase (implies `-r`), `-o` cuts at the branch's own fork point (implies `-r`), `-p` force-pushes it after (implies `-r`). A target without `-r` is an error. The base of the branch can change the target or stop the rebase: see "Release and patch branches". Local changes are stashed and put back around the rebase. | Each run writes a log to `LfrGit/logs/<worktree>/<worktree>_update-master_<time>.log` with each branch it moved, deleted after 30 days.
 | `lfrGitUpdateBranch [branch] [-n]` | `lfrgub` | Update one branch (e.g. `release-2026.q1`) from upstream and push it to your fork. The branch defaults to the one you are on, and is created locally when you do not have it. `-n` skips the push. |
 | `lfrGitCheckoutTag <tag> [branch] [-n]` | `lfrgct` | Check out a tag (e.g. `2026.q1.8`, `fix-pack-de-85-7010`) on a local branch: fetch the tag from upstream, branch off it, push the branch to your fork. The branch defaults to the tag's name and is reused when it exists. `-n` skips the push. |
 
@@ -95,6 +95,35 @@ both `master` and `masterBrian`.
    `current`, `skipped`, `refused`, `stopped` or `aborted`, with the reason) and
    returns 1 when any rebase did not go through. `-p` is refused with `-a`, since
    force-pushing every branch at once is not something to do by accident.
+
+## Release and patch branches
+
+Before `-r`, `-a`, or `lfrGitRebaseOnto` rebases a branch, it finds the base of
+the branch (`_lfrGitBranchBase`). It uses the first rule that matches:
+
+| Order | Rule | Example | Base |
+|---|---|---|---|
+| 1 | The name ends with `-release-<x>` | `LPD-1-release-2026.q1` | release `release-2026.q1` |
+| 2 | The name ends with `-7.N.x` or `-7.N.x-private` | `LPS-1-7.3.x` | release `7.3.x` |
+| 3 | `fix-pack` is in the name | `LPP-1-fix-pack-fix-301919220` | patch |
+| 4 | The branch merges a `fix-pack-` tag (a build patch) | | patch |
+| 5 | An update, fix pack, or GA tag is at most `LFR_GIT_REBASE_MAX` first-parent commits back | `2025.q1.22`, `7.4.13-u88`, `fix-pack-dxp-36-7310`, `7.3.10-ga1` | patch |
+| 6 | More than `LFR_GIT_REBASE_MAX` commits off master, and a `7.N.x` or `release-YYYY.qN` branch leaves at most that many | `7.3.x_LPS-151965` | that release |
+| 7 | All other branches | `LPD-12345` | master |
+
+The tag patterns of rule 5 are the bases that Patcher Portal builds on
+(`getLiferayVersion` in `liferay-faster-deploy/patcher/patcher.js`).
+
+- **Master:** the rebase goes onto the target, as the steps above say.
+- **Release:** the release branch is updated first, as `lfrGitUpdateBranch`
+  does, one time in each run. Then the branch is rebased onto
+  `upstream/<release>`. A target that is not that release is refused.
+- **Patch:** the branch is not rebased and not synced. `-r` prints the reason
+  and returns 0. `-a` reports `skipped ... a patch or build patch branch`.
+
+Rules 1 to 4 take some milliseconds, rule 5 about 1 second, and rule 6 about
+8 seconds. Rule 6 runs only when the name does not tell
+the base.
 
 ## Release branches and patch tags
 
