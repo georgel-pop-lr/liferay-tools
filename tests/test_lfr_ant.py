@@ -796,22 +796,36 @@ class LfrAntLogFileTest(LfrAntTestCase):
 			self.log_file(cwd=worktree),
 			re.escape(self.logs + "/liferay-portal-LPD-1/liferay-portal-LPD-1") + self.PATTERN)
 
-	# Bug: LfrCommon/lfr-log.sh:19-20 names the folder after the basename of the
-	# toplevel, so each nested worktree (liferay-portal-<branch>/portal) writes to
-	# the same logs/portal folder. LfrBuild/logs/portal on this machine shows it.
-	@unittest.expectedFailure
+	# Each nested worktree (liferay-portal-<branch>/portal, with the marker) gets
+	# the folder of its home, not one shared logs/portal folder.
 	def test_each_nested_worktree_has_its_own_folder(self):
 		folders = set()
 
 		for branch in ("LPD-1", "LPD-2"):
-			worktree = os.path.join(
-				self.root, "worktrees", "liferay-portal-" + branch, "portal")
+			home = os.path.join(self.root, "worktrees", "liferay-portal-" + branch)
+			worktree = os.path.join(home, "portal")
 
 			self.git(self.clone, "worktree", "add", "-q", "-b", branch, worktree)
 
+			write(os.path.join(home, ".lfr-worktree"), "branch=" + branch + "\n")
+
 			folders.add(os.path.dirname(self.log_file(cwd=worktree)))
 
-		self.assertEqual(2, len(folders), folders)
+		self.assertEqual(
+			{
+				os.path.join(self.logs, "liferay-portal-LPD-1"),
+				os.path.join(self.logs, "liferay-portal-LPD-2")
+			},
+			folders)
+
+	def test_a_clone_named_portal_keeps_its_folder(self):
+		clone = os.path.join(self.root, "other", "portal")
+
+		self.git(self.clone, "worktree", "add", "-q", "-b", "LPD-1", clone)
+
+		self.assertRegex(
+			self.log_file(cwd=clone),
+			re.escape(self.logs + "/portal/portal") + self.PATTERN)
 
 	def test_outside_a_repo_uses_the_current_folder(self):
 		outside = os.path.join(self.root, "outside")

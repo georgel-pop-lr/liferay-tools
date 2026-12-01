@@ -5,8 +5,9 @@
 #
 #     <area>/logs/<worktree>/<worktree>_<kind>_<yyyyMMdd-HHmmss>.log
 #
-# <worktree> is the folder where the command runs. The logs older than 30 days
-# are deleted. The .gitignore of lfrTools ignores each logs folder.
+# <worktree> is the folder where the command runs. For a nested worktree
+# (<home>/portal, with the marker in <home>), it is <home>. The logs older than
+# 30 days are deleted. The .gitignore of lfrTools ignores each logs folder.
 #
 #     _lfrLogFile <logs dir> [kind]                  echo the path of a new log
 #     _lfrLogRun <logs dir> <kind> <function> [args] run a command with a log
@@ -15,12 +16,21 @@
 # delete the logs older than 30 days in <logs dir>. With a kind in $2 (for
 # example precheck), the kind goes between the worktree and the time in the name.
 _lfrLogFile() {
-	local logs="${1}" kind="${2:+_${2}}" root dir
+	local logs="${1}" kind="${2:+_${2}}" root name dir
 	root="$(git rev-parse --show-toplevel 2>/dev/null)" || root="${PWD}"
-	dir="${logs}/$(basename "${root}")"
+	name="$(basename "${root}")"
+
+	# Each nested checkout is named portal, so use the name of its home. This is
+	# the test of _lfrWorktreeNestedHome. Some callers load this file without
+	# lfr-repo-list.sh, so the test is here again.
+	if [ "${name}" = portal ] && [ -f "${root%/*}/${LFR_WORKTREE_MARKER:-.lfr-worktree}" ]; then
+		name="$(basename "${root%/*}")"
+	fi
+
+	dir="${logs}/${name}"
 	mkdir -p "${dir}"
 	find "${logs}" -name '*.log' -mtime +30 -delete 2>/dev/null
-	printf '%s/%s%s_%s.log\n' "${dir}" "$(basename "${root}")" "${kind}" "$(date '+%Y%m%d-%H%M%S')"
+	printf '%s/%s%s_%s.log\n' "${dir}" "${name}" "${kind}" "$(date '+%Y%m%d-%H%M%S')"
 }
 
 # Run <function> with its args in this shell, and copy its output (stdout and
