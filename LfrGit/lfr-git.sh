@@ -86,7 +86,10 @@ _lfrGitHelp() {
 		                       LFR_GIT_REBASE_ALL_EXCLUDE, aborting any that
 		                       conflict), -f forces the rebase, -o cuts at the
 		                       branch's own fork point, -p then force-pushes it
-		                       (not with -a)
+		                       (not with -a). A <keys>-release-<x> branch first
+		                       updates release-<x>, then rebases onto it, never
+		                       onto master; a patch or build patch branch (built
+		                       on an update tag) is not rebased at all
 		  lfrGitUpdateBranch [branch] [-n]
 		                       update one branch (e.g. release-2026.q1) from
 		                       upstream and push it to your fork; the branch
@@ -314,6 +317,83 @@ _lfrGitRebaseTarget() {
 	printf '%s\n' "${target}"
 }
 
+# Is <branch> a patch or build patch branch? That is a branch built on an update
+# tag (2025.q1.22, 7.4.13-u88), not on a release branch or on master: "fix-pack"
+# in its name, a fix-pack tag merged in, or an update tag at most
+# LFR_GIT_REBASE_MAX commits back on its first-parent line. A release branch sits
+# hundreds of commits past its last update tag, and master past all of them.
+# Args: <branch>
+_lfrGitIsPatchBranch() {
+	local branch="${1}" max="${LFR_GIT_REBASE_MAX:-100}" desc
+	case "${branch}" in *fix-pack*) return 0 ;; esac
+	if git log --first-parent --merges -n "${max}" --format=%s "${branch}" -- 2>/dev/null |
+		command grep -q "^Merge tag 'fix-pack-"; then
+		return 0
+	fi
+	desc="$(git describe --tags --first-parent \
+		--match '[0-9][0-9][0-9][0-9].q[1-4].[0-9]*' --match '7.[0-9]*.[0-9]*-u[0-9]*' \
+		"${branch}" 2>/dev/null)" || return 1
+	# <tag>-<distance>-g<sha>, or the bare tag when the branch sits on it.
+	[[ "${desc}" =~ -([0-9]+)-g[0-9a-f]+$ ]] || return 0
+	[ "${BASH_REMATCH[1]}" -le "${max}" ]
+}
+
+# What <branch> is built on: "release <release-branch>" for a branch named
+# <keys>-release-<x> (the backport skill names them so), "patch" for a patch or
+# build patch branch (see _lfrGitIsPatchBranch), and "master" for the rest.
+# Args: <branch>
+_lfrGitBranchBase() {
+	local branch="${1}"
+	case "${branch}" in
+	*-release-*) echo "release release-${branch##*-release-}"; return 0 ;;
+	esac
+	if _lfrGitIsPatchBranch "${branch}"; then
+		echo patch
+	else
+		echo master
+	fi
+}
+
+# Where -r and -a sync <branch> to, set in _LFR_GIT_SYNC_TARGET. A patch or build
+# patch branch is never synced: a rebase would move it off its update tag. A
+# release branch is synced only with its own release, which is updated first
+# (lfrGitUpdateBranch, once per run, tracked in _LFR_GIT_SYNCED_RELEASES), never
+# with master. Any other branch goes to <explicit target> or upstream/master
+# (_lfrGitRebaseTarget). Returns 2 for a branch that is not synced.
+# Args: <branch> [explicit target]
+_lfrGitSyncTarget() {
+	local branch="${1}" explicit="${2-}" base release remote
+	_LFR_GIT_SYNC_TARGET=""
+	base="$(_lfrGitBranchBase "${branch}")"
+	case "${base}" in
+	patch)
+		echo "${branch} is a patch or build patch branch (built on an update tag); not syncing it."
+		return 2
+		;;
+	release\ *)
+		release="${base#release }"
+		remote="$(_lfrGitUpstreamRemote lfrGitUpdateMaster)" || return 1
+		case "${explicit}" in
+		"" | "${release}" | "${remote}/${release}") ;;
+		*)
+			echo "lfrGitUpdateMaster: ${branch} is built on ${release}; it syncs only with ${remote}/${release}, not with '${explicit}'." >&2
+			return 1
+			;;
+		esac
+		case " ${_LFR_GIT_SYNCED_RELEASES-} " in
+		*" ${release} "*) ;;
+		*)
+			lfrGitUpdateBranch "${release}" || return 1
+			_LFR_GIT_SYNCED_RELEASES="${_LFR_GIT_SYNCED_RELEASES-} ${release}"
+			;;
+		esac
+		_LFR_GIT_SYNC_TARGET="${remote}/${release}"
+		return 0
+		;;
+	esac
+	_LFR_GIT_SYNC_TARGET="$(_lfrGitRebaseTarget "${explicit}")" || return 1
+}
+
 # Where HEAD really forked from the master line. `git rebase <target>` always cuts
 # at merge-base(target, HEAD), so a branch you rebased onto another mirror carries
 # that mirror's commits between the target and your work, and the rebase replays
@@ -445,7 +525,9 @@ _lfrGitWorktreeBusy() {
 	done
 }
 
-# Rebase the branch of every worktree onto <target>, for lfrGitUpdateMaster -a.
+# Sync the branch of every worktree, for lfrGitUpdateMaster -a: each branch goes
+# to the target of _lfrGitSyncTarget (its release, or <explicit target>, or
+# upstream/master), and a patch or build patch branch is skipped.
 # The current worktree is rebased the way -r does it, local changes stashed and
 # a conflict left for you to resolve. Every other worktree may have someone at
 # work in it, so it is only touched when that is safe: it is skipped when it
@@ -456,10 +538,10 @@ _lfrGitWorktreeBusy() {
 # operation under way are skipped everywhere. Ends with one line per worktree
 # saying what happened to it, and returns 1 when any rebase was refused, stopped
 # or aborted.
-# Args: <target> <force_rebase 0|1> <rebase_onto 0|1>
+# Args: <explicit target or ""> <force_rebase 0|1> <rebase_onto 0|1>
 _lfrGitRebaseAll() {
-	local target="${1}" force_rebase="${2}" rebase_onto="${3}"
-	local here worktrees wt branch name reason pattern rc failed=0
+	local explicit="${1}" force_rebase="${2}" rebase_onto="${3}"
+	local here worktrees wt branch name reason pattern rc target failed=0
 	local -a report=()
 
 	here="$(git rev-parse --show-toplevel)"
@@ -504,11 +586,24 @@ _lfrGitRebaseAll() {
 		fi
 
 		echo
+		_lfrGitSyncTarget "${branch}" "${explicit}"
+		case "$?" in
+		0) target="${_LFR_GIT_SYNC_TARGET}" ;;
+		2)
+			report+=("skipped  ${branch} in ${name}: a patch or build patch branch")
+			continue
+			;;
+		*)
+			report+=("failed   ${branch} in ${name}: no sync target")
+			failed=1
+			continue
+			;;
+		esac
 		(cd "${wt}" && _lfrStep "Rebase ${branch} in ${name} onto ${target}" _lfrGitRebaseOnto "${branch}" "${target}" "${force_rebase}" "${rebase_onto}")
 		rc="$?"
 		case "${rc}" in
-		0) report+=("rebased  ${branch} in ${name}") ;;
-		2) report+=("current  ${branch} in ${name}") ;;
+		0) report+=("rebased  ${branch} in ${name} onto ${target}") ;;
+		2) report+=("current  ${branch} in ${name} on ${target}") ;;
 		3)
 			report+=("refused  ${branch} in ${name}: more than ${LFR_GIT_REBASE_MAX:-100} commits to replay, some by another author")
 			failed=1
@@ -526,7 +621,7 @@ _lfrGitRebaseAll() {
 	done <<<"${worktrees}"
 
 	echo
-	echo "Worktrees onto ${target}:"
+	echo "Worktrees:"
 	printf '  %s\n' "${report[@]}"
 	return "${failed}"
 }
@@ -551,7 +646,13 @@ lfrGitRebaseOnto() {
 		return 1
 		;;
 	esac
-	target="$(_lfrGitRebaseTarget "${1-}")" || return 1
+	local _LFR_GIT_SYNCED_RELEASES="" _LFR_GIT_SYNC_TARGET=""
+	_lfrGitSyncTarget "${cur}" "${1-}"
+	case "$?" in
+	0) target="${_LFR_GIT_SYNC_TARGET}" ;;
+	2) return 0 ;;
+	*) return 1 ;;
+	esac
 	_lfrGitRebaseOnto "${cur}" "${target}" 0 1
 }
 
@@ -775,7 +876,10 @@ _lfrGitUpdateMirrors() {
 # own commits ever move: a branch built on another mirror is cut at its real fork
 # point (see _lfrGitRebaseOnto), and -o forces that cut even when it is not needed.
 # A dirty working tree does not turn the rebase away: the changes are stashed and
-# put back on top of the rebased branch. When that reapply conflicts, -p still
+# put back on top of the rebased branch. Not every branch goes to master (see
+# _lfrGitSyncTarget): a release backport branch first updates its release, then
+# is rebased onto it, and a patch or build patch branch is not rebased at all.
+# When the stash reapply conflicts, -p still
 # pushes, since the rebase itself succeeded and only the tree is left conflicted;
 # the conflict is then repeated after the push output, where it is the last line.
 # Args: [-r|--rebase] [-a|--all] [-f|--force-rebase] [-o|--rebase-onto] [-p|--push] [rebase-target].
@@ -808,6 +912,9 @@ lfrGitUpdateMaster() {
 	fi
 	cur="$(git rev-parse --abbrev-ref HEAD)"
 
+	# Seen by _lfrGitSyncTarget, so that each release is updated once a run.
+	local _LFR_GIT_SYNCED_RELEASES="" _LFR_GIT_SYNC_TARGET=""
+
 	_lfrGitUpdateMirrors
 
 	# Then the other repos of LFR_GIT_UPDATE_REPOS (e.g. the liferay-portal-ee
@@ -828,8 +935,7 @@ lfrGitUpdateMaster() {
 	local target
 
 	if [ "${all}" = 1 ]; then
-		target="$(_lfrGitRebaseTarget "${pos[0]-}")" || return 1
-		_lfrGitRebaseAll "${target}" "${force_rebase}" "${rebase_onto}"
+		_lfrGitRebaseAll "${pos[0]-}" "${force_rebase}" "${rebase_onto}"
 		return "$?"
 	fi
 
@@ -849,7 +955,12 @@ lfrGitUpdateMaster() {
 		return 0
 	fi
 
-	target="$(_lfrGitRebaseTarget "${pos[0]-}")" || return 1
+	_lfrGitSyncTarget "${cur}" "${pos[0]-}"
+	case "$?" in
+	0) target="${_LFR_GIT_SYNC_TARGET}" ;;
+	2) return 0 ;;
+	*) return 1 ;;
+	esac
 
 	# -f (--force-rebase) recreates the commits even when the branch already sits on
 	# the target, where a plain `git rebase` no-ops ("up to date"); -o forces the

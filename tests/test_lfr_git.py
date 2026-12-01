@@ -1074,6 +1074,119 @@ class UpdateMasterTest(LfrGitTestCase):
 		self.assertNotEqual(self.newUpstream, self.head(self.fork, "master"))
 		self.assertEqual([], self.stub_calls())
 
+	def allowPushToUpstream(self):
+		os.remove(os.path.join(self.upstream, "hooks", "pre-receive"))
+
+	def seedClone(self):
+		seed = os.path.join(self.root, "seed")
+
+		self.git(seed, "fetch", "-q", self.upstream, "master")
+
+		return seed
+
+	def testPatchBranchOnAnUpdateTagIsNotSynced(self):
+		# An update tag on a line of its own, and a branch built on it whose
+		# name does not say that it is a patch.
+		self.allowPushToUpstream()
+
+		seed = self.seedClone()
+
+		self.git(seed, "checkout", "-q", "-b", "patchline", "master~2")
+		self.commit(seed, "update-fix")
+		self.git(seed, "tag", "2026.q1.3")
+		self.git(seed, "push", "-q", self.upstream, "refs/tags/2026.q1.3")
+		self.git(self.work, "fetch", "-q", "upstream", "refs/tags/2026.q1.3:refs/tags/2026.q1.3")
+		self.git(self.work, "checkout", "-q", "-b", "LPD-3-hotfix", "2026.q1.3")
+		patch = self.commit(self.work, "patch-own")
+
+		result = self.bash(self.work, "lfrGitUpdateMaster -r")
+
+		self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+		self.assertIn("is a patch or build patch branch", result.stdout)
+		self.assertEqual(patch, self.head(self.work, "LPD-3-hotfix"))
+
+		# An explicit master target does not change that.
+		result = self.bash(self.work, "lfrGitUpdateMaster -r upstream")
+
+		self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+		self.assertEqual(patch, self.head(self.work, "LPD-3-hotfix"))
+
+	def testBuildPatchBranchWithFixPackMergeIsNotSynced(self):
+		self.git(self.work, "checkout", "-q", "-b", "fp", "master")
+		self.commit(self.work, "fp-fix")
+		self.git(self.work, "tag", "fix-pack-fix-1")
+		self.git(self.work, "checkout", "-q", "-b", "LPP-9-build", "master")
+		self.git(
+			self.work, "merge", "-q", "--no-ff", "-m",
+			"Merge tag 'fix-pack-fix-1' into 1", "fix-pack-fix-1")
+		build = self.head(self.work, "LPP-9-build")
+
+		result = self.bash(self.work, "lfrGitUpdateMaster -r")
+
+		self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+		self.assertIn("is a patch or build patch branch", result.stdout)
+		self.assertEqual(build, self.head(self.work, "LPP-9-build"))
+
+	def testReleaseBranchIsUpdatedFirstThenRebasedOntoIt(self):
+		self.allowPushToUpstream()
+
+		seed = self.seedClone()
+
+		self.git(seed, "checkout", "-q", "-b", "release-2026.q1", "master~2")
+		self.commit(seed, "release1")
+		self.git(seed, "push", "-q", self.upstream, "release-2026.q1")
+		self.git(self.work, "fetch", "-q", "upstream", "release-2026.q1")
+		self.git(
+			self.work, "checkout", "-q", "-b", "LPD-4-release-2026.q1",
+			"upstream/release-2026.q1")
+		self.commit(self.work, "backport-own")
+
+		# The release moves on after the branch was made.
+		newRelease = self.commit(seed, "release2")
+		self.git(seed, "push", "-q", self.upstream, "release-2026.q1")
+
+		result = self.bash(self.work, "lfrGitUpdateMaster -r")
+
+		self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+		# The release was updated (local and fork), and the branch sits on it,
+		# not on master.
+		self.assertEqual(newRelease, self.head(self.work, "release-2026.q1"))
+		self.assertEqual(newRelease, self.head(self.fork, "release-2026.q1"))
+		self.assertEqual(
+			newRelease, self.head(self.work, "LPD-4-release-2026.q1~1"))
+		self.assertNotEqual(
+			"0", self.git(
+				self.work, "rev-list", "--count",
+				"LPD-4-release-2026.q1..upstream/master"))
+
+		# A master target is refused for a release branch.
+		result = self.bash(self.work, "lfrGitUpdateMaster -r upstream")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("syncs only with upstream/release-2026.q1", result.stdout)
+
+	def testAllSkipsPatchBranchAndRebasesTheOthers(self):
+		wt = os.path.join(self.root, "wt-build")
+
+		self.git(self.work, "tag", "fix-pack-fix-2", "LPD-1")
+		self.git(self.work, "worktree", "add", "-q", "-b", "LPP-8-build", wt, "master")
+		self.git(
+			wt, "merge", "-q", "--no-ff", "-m",
+			"Merge tag 'fix-pack-fix-2' into 2", "fix-pack-fix-2")
+		build = self.head(wt, "LPP-8-build")
+
+		result = self.bash(self.work, "lfrGitUpdateMaster -a")
+
+		self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+		self.assertIn(
+			"skipped  LPP-8-build in wt-build: a patch or build patch branch",
+			result.stdout)
+		self.assertIn(
+			"rebased  LPD-1 in portal onto upstream/master", result.stdout)
+		self.assertEqual(build, self.head(wt, "LPP-8-build"))
+		self.assertEqual(self.newUpstream, self.head(self.work, "LPD-1~1"))
+
 
 if __name__ == "__main__":
 	unittest.main()
