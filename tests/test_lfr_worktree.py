@@ -1,0 +1,1109 @@
+#!/usr/bin/env python3
+"""Logic tests of LfrRepos/lfr-worktree.sh, on fake data only.
+
+lfrWorktreeRemove and lfrWorktreeRename delete and move worktrees, branches,
+bundles, and databases. A logic bug removes the wrong one. Each test makes a
+fake clone with git init in a temporary folder, and runs the shell functions
+in a subprocess with these items:
+
+- a fake HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME, and TMPDIR in the temporary
+  folder,
+- a PATH with only stubs and links to plain system tools. The PATH has no
+  real psql, dropdb, createdb, idea, lfrBundles, gradle, ant, gh, or curl,
+- a fake psql that keeps the list of databases in a file and logs each call,
+- a fake ps and pgrep, so that no real Tomcat or IntelliJ is seen,
+- the lfrTools path variables (LFR_WORKTREE_ROOT, LFR_BUNDLES_DIRS, and the
+  others) set again to temporary folders after the scripts load. The
+  real LfrCommon/repos.local.conf names real folders, so a guard stops the
+  shell if one variable is not in the temporary folder.
+
+The tests prove that:
+
+- lfrWorktree makes liferay-portal-<branch>/portal, bundles/, and the marker,
+  on the database portal-<branch in lowercase>.
+- lfrWorktreeRemove deletes only its own worktree, branch, bundle, database,
+  and IntelliJ caches. A database that another bundle uses stays.
+- lfrWorktreeRename moves the home folder, the branch, and the database, and
+  keeps the database name with --keep-database.
+
+Run: python3 /media/georgelpop/Data/liferay/repos/lfrTools/tests/test_lfr_worktree.py
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.dont_write_bytecode = True
+
+LFRTOOLS = (
+	os.environ.get("LFRTOOLS_DIR") or "/media/georgelpop/Data/liferay/repos/lfrTools")
+
+# A git hook gives GIT_DIR and GIT_INDEX_FILE of its own repo.
+for _name in list(os.environ):
+	if _name.startswith("GIT_"):
+		del os.environ[_name]
+
+FAKE_USER = "tester"
+
+# The plain tools that the functions use. Only these get a link in the
+# sysbin folder, so a real psql, idea, or gradle is never on the PATH.
+SYSTEM_TOOLS = [
+	"awk", "basename", "bash", "cat", "chmod", "comm", "cp", "cut", "date",
+	"diff", "dirname", "du", "env", "find", "git", "grep", "head", "ln", "ls",
+	"mkdir", "mktemp", "mv", "readlink", "realpath", "rm", "rmdir", "sed", "seq",
+	"sh", "sleep", "sort", "stat", "tail", "tar", "tee", "touch", "tr",
+	"truncate", "uniq", "wc", "xargs"]
+
+# Each stub logs its arguments and does nothing more.
+LOGGING_STUBS = [
+	"ant", "createdb", "curl", "docker", "dropdb", "gh", "gradle", "gradlew",
+	"idea", "jira", "lfrBundles", "notify-send", "rsync", "tmux", "xdg-open",
+	"yarn"]
+
+PSQL_STUB = r"""#!/bin/bash
+# A fake psql. The databases are the lines of $FAKE_STATE/dbs.
+echo "psql $*" >>"${FAKE_LOG}"
+sql="${@: -1}"
+dbs="${FAKE_STATE}/dbs"
+touch "${dbs}"
+case "${sql}" in
+*"from pg_database where datname"*)
+	name="$(printf '%s' "${sql}" | sed -E "s/.*datname = '([^']*)'.*/\1/")"
+	grep -qxF -- "${name}" "${dbs}" && echo 1
+	exit 0
+	;;
+*pg_stat_activity*)
+	cat "${FAKE_STATE}/connections" 2>/dev/null || echo 0
+	exit 0
+	;;
+*pg_size_pretty*)
+	echo "8 MB"
+	exit 0
+	;;
+esac
+[ -f "${FAKE_STATE}/psql_fail" ] && exit 1
+case "${sql}" in
+"create database "*)
+	printf '%s\n' "$(printf '%s' "${sql}" | sed -E 's/^create database "([^"]*)".*/\1/')" >>"${dbs}"
+	;;
+"drop database "*)
+	name="$(printf '%s' "${sql}" | sed -E 's/^drop database "([^"]*)".*/\1/')"
+	grep -vxF -- "${name}" "${dbs}" >"${dbs}.new"
+	mv "${dbs}.new" "${dbs}"
+	;;
+"alter database "*)
+	old="$(printf '%s' "${sql}" | sed -E 's/^alter database "([^"]*)".*/\1/')"
+	new="$(printf '%s' "${sql}" | sed -E 's/.* rename to "([^"]*)".*/\1/')"
+	sed -i "s/^${old}\$/${new}/" "${dbs}"
+	;;
+esac
+exit 0
+"""
+
+PS_STUB = """#!/bin/bash
+echo "ps $*" >>"${FAKE_LOG}"
+cat "${FAKE_STATE}/ps" 2>/dev/null
+exit 0
+"""
+
+PGREP_STUB = """#!/bin/bash
+echo "pgrep $*" >>"${FAKE_LOG}"
+exit 1
+"""
+
+LOGGING_STUB = """#!/bin/bash
+echo "$(basename "$0") $*" >>"${FAKE_LOG}"
+exit 0
+"""
+
+PRELUDE = r"""
+T="${LFR_TEST_ROOT}"
+. "${LFRTOOLS}/LfrCommon/lfr-term.sh" || exit 98
+. "${LFRTOOLS}/LfrCommon/lfr-repo-list.sh" || exit 98
+. "${LFRTOOLS}/LfrCommon/lfr-bundle-list.sh" || exit 98
+. "${LFRTOOLS}/LfrBuild/lfr-ant.sh" || exit 98
+. "${LFRTOOLS}/LfrRepos/lfr-worktree.sh" || exit 98
+LFR_REPO_ROOTS=("${T}/repos")
+LFR_WORKTREE_ROOT="${T}/worktrees"
+LFR_BUNDLES_DIRS=("${T}/worktrees" "${T}/bundles")
+LFR_WORKTREE_SOURCES=()
+LFR_WORKTREE_BASE=master
+LFR_IDEA_TEMPLATE="${T}/no-template"
+_LFR_REPOS_LOG_DIR="${T}/logs"
+_LFR_ANT_LOG_DIR="${T}/logs"
+for _v in "${LFR_REPO_ROOTS[@]}" "${LFR_WORKTREE_ROOT}" "${LFR_BUNDLES_DIRS[@]}" \
+		"${LFR_IDEA_TEMPLATE}" "${_LFR_REPOS_LOG_DIR}" "${HOME}" "${XDG_CONFIG_HOME}" \
+		"${XDG_CACHE_HOME}" "${TMPDIR}"; do
+	case "${_v}" in
+	"${T}"/*) ;;
+	*) echo "UNSAFE PATH ${_v}" >&2; exit 99 ;;
+	esac
+done
+unset _v
+"""
+
+
+def write(path, text=""):
+	os.makedirs(os.path.dirname(path), exist_ok=True)
+
+	with open(path, "w", encoding="utf-8") as file:
+		file.write(text)
+
+
+def read(path):
+	with open(path, encoding="utf-8") as file:
+		return file.read()
+
+
+def idea_hash(path):
+	"""The Java String.hashCode of the path, in hex, as _lfrWorktreeIdeaHash."""
+
+	value = 0
+
+	for char in path:
+		value = (31 * value + ord(char)) % 4294967296
+
+	return "%x" % value
+
+
+def portal_ext(database, host="localhost", port="5432"):
+	return (
+		"jdbc.default.driverClassName=org.postgresql.Driver\n"
+		"jdbc.default.url=jdbc:postgresql://%s:%s/%s?useUnicode=true\n"
+		"jdbc.default.username=liferay\n"
+		"jdbc.default.password=secret\n" % (host, port, database))
+
+
+class LfrWorktreeTestCase(unittest.TestCase):
+	"""A temporary root with a fake HOME, the stubs, and a fake clone."""
+
+	@classmethod
+	def setUpClass(cls):
+		cls.class_folder = tempfile.TemporaryDirectory()
+		root = os.path.realpath(cls.class_folder.name)
+
+		cls.sysbin = os.path.join(root, "sysbin")
+		cls.stubs = os.path.join(root, "stubs")
+
+		os.makedirs(cls.sysbin)
+		os.makedirs(cls.stubs)
+
+		for tool in SYSTEM_TOOLS:
+			path = shutil.which(tool, path="/usr/bin:/bin")
+
+			if path:
+				os.symlink(path, os.path.join(cls.sysbin, tool))
+
+		stubs = {name: LOGGING_STUB for name in LOGGING_STUBS}
+
+		stubs.update({"pgrep": PGREP_STUB, "ps": PS_STUB, "psql": PSQL_STUB})
+
+		for name, text in stubs.items():
+			path = os.path.join(cls.stubs, name)
+
+			write(path, text)
+			os.chmod(path, 0o755)
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.class_folder.cleanup()
+
+	def setUp(self):
+		self.folder = tempfile.TemporaryDirectory()
+		self.addCleanup(self.folder.cleanup)
+
+		self.root = os.path.realpath(self.folder.name)
+		self.home = os.path.join(self.root, "home")
+		self.state = os.path.join(self.root, "state")
+		self.fake_log = os.path.join(self.root, "fake.log")
+		self.worktrees = os.path.join(self.root, "worktrees")
+		self.bundles = os.path.join(self.root, "bundles")
+		self.gitconfig = os.path.join(self.root, "gitconfig")
+
+		for path in (
+				self.home, self.state, self.worktrees, self.bundles,
+				os.path.join(self.root, "tmp"), os.path.join(self.root, "xdg-config"),
+				os.path.join(self.root, "xdg-cache")):
+			os.makedirs(path)
+
+		write(self.fake_log)
+		write(os.path.join(self.state, "dbs"))
+		write(
+			self.gitconfig,
+			"[user]\n\tname = test\n\temail = test@example.com\n"
+			"[init]\n\tdefaultBranch = master\n"
+			"[commit]\n\tgpgsign = false\n"
+			"[tag]\n\tgpgsign = false\n")
+
+		self.clone = self.make_clone()
+
+	def env(self):
+		return {
+			"FAKE_LOG": self.fake_log,
+			"FAKE_STATE": self.state,
+			"GIT_CONFIG_GLOBAL": self.gitconfig,
+			"GIT_CONFIG_NOSYSTEM": "1",
+			"HOME": self.home,
+			"LANG": "C.UTF-8",
+			"LFR_TEST_ROOT": self.root,
+			"LFR_WORKTREE_IDEA": "0",
+			"LFRTOOLS": LFRTOOLS,
+			"PATH": self.stubs + ":" + self.sysbin,
+			"TMPDIR": os.path.join(self.root, "tmp"),
+			"USER": FAKE_USER,
+			"XDG_CACHE_HOME": os.path.join(self.root, "xdg-cache"),
+			"XDG_CONFIG_HOME": os.path.join(self.root, "xdg-config"),
+			"_LFR_LOG_RUN": "1",
+		}
+
+	def bash(self, script, cwd=None):
+		"""Run the script after the prelude, with no terminal and no session."""
+
+		result = subprocess.run(
+			["/bin/bash", "-c", PRELUDE + script], capture_output=True,
+			cwd=cwd or self.clone, env=self.env(), start_new_session=True,
+			stdin=subprocess.DEVNULL, text=True, timeout=60)
+
+		self.assertNotEqual(99, result.returncode, result.stderr)
+		self.assertNotEqual(98, result.returncode, result.stderr)
+
+		return result
+
+	def git(self, repo, *args):
+		return subprocess.run(
+			["git", "-C", repo, *args], capture_output=True, check=True,
+			env={**self.env(), "PATH": "/usr/bin:/bin"}, text=True).stdout.strip()
+
+	def make_clone(self):
+		clone = os.path.join(self.root, "repos", "liferay-portal")
+
+		write(
+			os.path.join(clone, "app.server.properties"),
+			"app.server.parent.dir=${project.dir}/../bundles\n")
+		write(
+			os.path.join(clone, "build.properties"),
+			"build.binaries.cache.repository.name=liferay-binaries-cache-2020\n")
+		write(
+			os.path.join(clone, ".gitignore"),
+			"*.%s.properties\n/.gradle/\n" % FAKE_USER)
+
+		subprocess.run(
+			["git", "init", "-q", clone], check=True,
+			env={**self.env(), "PATH": "/usr/bin:/bin"})
+		self.git(clone, "add", "-A")
+		self.git(clone, "commit", "-q", "-m", "Start")
+
+		# The per-user files of the clone, which lfrWorktree copies.
+		self.source_bundle = os.path.join(self.root, "source-bundle")
+
+		write(
+			os.path.join(clone, "app.server.%s.properties" % FAKE_USER),
+			"app.server.parent.dir=%s\n" % self.source_bundle)
+		write(
+			os.path.join(self.source_bundle, "portal-ext.properties"),
+			portal_ext("lportal"))
+
+		# The shared binaries cache next to the clone.
+		os.makedirs(os.path.join(self.root, "repos", "liferay-binaries-cache-2020"))
+
+		return clone
+
+	def log(self):
+		return read(self.fake_log).splitlines()
+
+	def psql_calls(self, word):
+		return [line for line in self.log() if line.startswith("psql ") and word in line]
+
+	def dbs(self):
+		return read(os.path.join(self.state, "dbs")).split()
+
+	def home_of(self, branch):
+		return os.path.join(self.worktrees, "liferay-portal-" + branch)
+
+	def branches(self):
+		return self.git(self.clone, "branch", "--format=%(refname:short)").split()
+
+	def make_worktree(self, branch):
+		result = self.bash('lfrWorktree "%s"' % branch)
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return self.home_of(branch)
+
+
+class LfrWorktreeTest(LfrWorktreeTestCase):
+
+	def test_makes_the_nested_layout_on_its_own_database(self):
+		home = self.make_worktree("LPD-1")
+
+		self.assertTrue(os.path.isfile(os.path.join(home, "portal", "app.server.properties")))
+		self.assertIn("LPD-1", self.branches())
+		self.assertIn(
+			"jdbc:postgresql://localhost:5432/portal-lpd-1?useUnicode=true",
+			read(os.path.join(home, "bundles", "portal-ext.properties")))
+
+		# The source bundle keeps its own database.
+		self.assertIn(
+			"/lportal?", read(os.path.join(self.source_bundle, "portal-ext.properties")))
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+		self.assertEqual(1, len(self.psql_calls('create database "portal-lpd-1"')))
+
+	def test_writes_the_marker(self):
+		home = self.make_worktree("LPD-1")
+
+		marker = dict(
+			line.split("=", 1)
+			for line in read(os.path.join(home, ".lfr-worktree")).splitlines())
+
+		self.assertEqual(self.clone, marker["repo"])
+		self.assertEqual("LPD-1", marker["branch"])
+		self.assertEqual("portal-lpd-1", marker["database"])
+		self.assertEqual("", marker["source"])
+		self.assertTrue(marker["created"])
+
+	def test_points_the_per_user_properties_at_its_bundle(self):
+		home = self.make_worktree("LPD-1")
+
+		self.assertEqual(
+			"app.server.parent.dir=${project.dir}/../bundles\n",
+			read(os.path.join(home, "portal", "app.server.%s.properties" % FAKE_USER)))
+		self.assertEqual(
+			os.path.join(self.root, "repos", "liferay-binaries-cache-2020"),
+			os.readlink(os.path.join(home, "liferay-binaries-cache-2020")))
+
+	def test_does_not_make_a_database_that_exists(self):
+		write(os.path.join(self.state, "dbs"), "portal-lpd-1\n")
+
+		self.make_worktree("LPD-1")
+
+		self.assertEqual([], self.psql_calls("create database"))
+
+	def test_refuses_a_home_that_exists(self):
+		home = self.home_of("LPD-1")
+
+		write(os.path.join(home, "keep.txt"), "mine")
+
+		result = self.bash("lfrWorktree LPD-1")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("already exists", result.stderr)
+		self.assertEqual("mine", read(os.path.join(home, "keep.txt")))
+		self.assertNotIn("LPD-1", self.branches())
+
+	def test_refuses_an_unknown_base(self):
+		result = self.bash("lfrWorktree LPD-1 no-such-base")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("base ref 'no-such-base' not found", result.stderr)
+		self.assertFalse(os.path.exists(self.home_of("LPD-1")))
+
+	def test_checks_out_a_branch_that_exists(self):
+		self.git(self.clone, "branch", "LPD-2")
+
+		result = self.bash("lfrWorktree LPD-2 no-such-base")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(
+			"LPD-2",
+			self.git(os.path.join(self.home_of("LPD-2"), "portal"), "branch", "--show-current"))
+
+	def test_needs_a_branch(self):
+		result = self.bash("lfrWorktree")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("usage", result.stderr)
+
+
+class WriteMarkerTest(LfrWorktreeTestCase):
+
+	def test_no_bundle_gives_an_empty_database(self):
+		home = os.path.join(self.root, "w", "liferay-portal-x")
+
+		os.makedirs(home)
+
+		result = self.bash('_lfrWorktreeWriteMarker "%s" /src/repo LPD-9 /src/source' % home)
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		lines = read(os.path.join(home, ".lfr-worktree")).splitlines()
+
+		self.assertEqual(
+			["repo=/src/repo", "branch=LPD-9", "database=", "source=/src/source"],
+			lines[:4])
+		self.assertTrue(lines[4].startswith("created="))
+
+	def test_reads_the_database_of_the_bundle(self):
+		home = os.path.join(self.root, "w", "liferay-portal-x")
+
+		write(os.path.join(home, "bundles", "portal-ext.properties"), portal_ext("portal-abc"))
+
+		self.bash('_lfrWorktreeWriteMarker "%s" "%s" LPD-9' % (home, self.clone))
+
+		self.assertIn("database=portal-abc\n", read(os.path.join(home, ".lfr-worktree")))
+		self.assertTrue(os.path.islink(os.path.join(home, "liferay-binaries-cache-2020")))
+
+
+class CacheLinksTest(LfrWorktreeTestCase):
+
+	def test_links_only_the_caches_that_exist(self):
+		home = os.path.join(self.root, "w", "liferay-portal-x")
+
+		os.makedirs(home)
+
+		self.bash('_lfrWorktreeCacheLinks "%s" "%s"' % (home, self.clone))
+
+		self.assertEqual(["liferay-binaries-cache-2020"], sorted(os.listdir(home)))
+
+	def test_leaves_an_entry_that_exists(self):
+		home = os.path.join(self.root, "w", "liferay-portal-x")
+		dangling = os.path.join(home, "liferay-binaries-cache-2020")
+
+		os.makedirs(home)
+		os.symlink("/nonexistent-cache", dangling)
+
+		self.bash('_lfrWorktreeCacheLinks "%s" "%s"' % (home, self.clone))
+
+		self.assertEqual("/nonexistent-cache", os.readlink(dangling))
+
+
+class NestedPropertiesTest(LfrWorktreeTestCase):
+
+	def run_nested(self, clone_files):
+		src = os.path.join(self.root, "src", "clone")
+		dst = os.path.join(self.root, "dst")
+
+		os.makedirs(dst)
+
+		for name, text in clone_files.items():
+			write(os.path.join(src, name), text)
+
+		result = self.bash('_lfrWorktreeNestedProperties "%s" "%s"' % (src, dst))
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return dst, result
+
+	def test_known_cache_becomes_relative(self):
+		dst, _ = self.run_nested({
+			"app.server.tester.properties": "app.server.parent.dir=/elsewhere\nkeep=1\n",
+			"build.tester.properties": "build.binaries.cache.dir=/a/liferay-binaries-cache-2017\n",
+		})
+
+		self.assertEqual(
+			"app.server.parent.dir=${project.dir}/../bundles\nkeep=1\n",
+			read(os.path.join(dst, "app.server.tester.properties")))
+		self.assertEqual(
+			"build.binaries.cache.dir=../liferay-binaries-cache-2017\n",
+			read(os.path.join(dst, "build.tester.properties")))
+
+	def test_other_cache_stays_absolute(self):
+		dst, result = self.run_nested({
+			"build.tester.properties": "build.binaries.cache.dir=../my-cache\n",
+		})
+
+		self.assertEqual(
+			"build.binaries.cache.dir=%s\n" % os.path.join(self.root, "src", "my-cache"),
+			read(os.path.join(dst, "build.tester.properties")))
+		self.assertIn("does not exist", result.stderr)
+
+	def test_default_cache_comes_from_build_properties(self):
+		dst, _ = self.run_nested({
+			"build.properties": "build.binaries.cache.repository.name=liferay-binaries-cache-2020\n",
+		})
+
+		self.assertEqual(
+			"build.binaries.cache.dir=../liferay-binaries-cache-2020\n",
+			read(os.path.join(dst, "build.tester.properties")))
+		self.assertEqual(
+			"app.server.parent.dir=${project.dir}/../bundles\n",
+			read(os.path.join(dst, "app.server.tester.properties")))
+
+	def test_no_cache_writes_no_cache_file(self):
+		dst, result = self.run_nested({"other.txt": "x"})
+
+		self.assertFalse(os.path.exists(os.path.join(dst, "build.tester.properties")))
+		self.assertIn("binaries cache -> not set", result.stderr)
+
+	def test_copies_only_the_files_of_the_user(self):
+		dst, _ = self.run_nested({
+			"portal-ext.properties": "x=1\n",
+			"test.tester.properties": "a=b\n",
+			"test.someone.properties": "a=c\n",
+		})
+
+		self.assertEqual(
+			["app.server.tester.properties", "test.tester.properties"], sorted(os.listdir(dst)))
+
+
+class DatabasePointersTest(LfrWorktreeTestCase):
+
+	def test_finds_each_config_that_names_the_database(self):
+		expected = [
+			os.path.join(self.bundles, "a", "portal-ext.properties"),
+			os.path.join(self.bundles, "b", "portal-setup-wizard.properties"),
+			os.path.join(self.bundles, "c", "liferay-dxp", "portal-ext.properties"),
+			os.path.join(self.worktrees, "liferay-portal-x", "bundles", "portal-ext.properties"),
+		]
+
+		for path in expected:
+			write(path, portal_ext("portal-shared"))
+
+		write(os.path.join(self.bundles, "d", "portal-ext.properties"), portal_ext("portal-shared2"))
+		write(os.path.join(self.bundles, "e", "portal-ext.properties"), portal_ext("portal-share"))
+		write(os.path.join(self.bundles, "f", "deep", "x", "portal-ext.properties"), portal_ext("portal-shared"))
+
+		result = self.bash("_lfrWorktreeDatabasePointers portal-shared")
+
+		self.assertEqual(sorted(expected), sorted(result.stdout.split()))
+
+	def test_skips_a_missing_root(self):
+		result = self.bash(
+			'LFR_BUNDLES_DIRS=("${T}/missing"); _lfrWorktreeDatabasePointers portal-x; echo "rc=$?"')
+
+		self.assertEqual("rc=0", result.stdout.strip())
+
+
+class DropDatabaseTest(LfrWorktreeTestCase):
+
+	def drop(self, database):
+		return self.bash(
+			'_lfrWorktreeDropDatabase localhost 5432 liferay secret "%s"' % database)
+
+	def test_drops_only_the_named_database(self):
+		write(os.path.join(self.state, "dbs"), "portal-lpd-1\nportal-lpd-10\nlportal\n")
+
+		result = self.drop("portal-lpd-1")
+
+		self.assertIn("dropped the portal-lpd-1 database (8 MB)", result.stderr)
+		self.assertEqual(["portal-lpd-10", "lportal"], self.dbs())
+		self.assertEqual(
+			["psql -h localhost -p 5432 -U liferay -q -c drop database \"portal-lpd-1\""],
+			self.psql_calls("drop database"))
+
+	def test_leaves_a_master_like_database(self):
+		write(os.path.join(self.state, "dbs"), "portal-master\nportal-master-ee\nlportal\n")
+
+		for database in ("portal-master", "portal-master-ee", "lportal"):
+			result = self.drop(database)
+
+			self.assertIn("master-like %s" % database, result.stderr)
+
+		self.assertEqual(3, len(self.dbs()))
+		self.assertEqual([], self.psql_calls(""))
+
+	def test_leaves_a_database_that_a_bundle_names(self):
+		write(os.path.join(self.state, "dbs"), "portal-lpd-1\n")
+		write(os.path.join(self.bundles, "other", "portal-ext.properties"), portal_ext("portal-lpd-1"))
+
+		result = self.drop("portal-lpd-1")
+
+		self.assertIn("other bundles still point at it", result.stderr)
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+
+	def test_leaves_a_database_with_connections(self):
+		write(os.path.join(self.state, "dbs"), "portal-lpd-1\n")
+		write(os.path.join(self.state, "connections"), "2\n")
+
+		result = self.drop("portal-lpd-1")
+
+		self.assertIn("2 connections are open", result.stderr)
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+
+	def test_missing_database_is_not_dropped(self):
+		result = self.drop("portal-lpd-1")
+
+		self.assertIn("there is no portal-lpd-1 database", result.stderr)
+		self.assertEqual([], self.psql_calls("drop database"))
+
+	def test_no_psql(self):
+		result = self.bash(
+			'PATH="${PATH#*:}"; _lfrWorktreeDropDatabase h 1 u p portal-lpd-1')
+
+		self.assertIn("psql not found", result.stderr)
+		self.assertEqual([], self.psql_calls(""))
+
+	def test_failed_drop_says_so(self):
+		write(os.path.join(self.state, "dbs"), "portal-lpd-1\n")
+		write(os.path.join(self.state, "psql_fail"))
+
+		result = self.drop("portal-lpd-1")
+
+		self.assertIn("could not drop portal-lpd-1", result.stderr)
+
+
+class RemoveHomeTest(LfrWorktreeTestCase):
+
+	def test_removes_a_home_with_only_the_marker_and_links(self):
+		home = os.path.join(self.worktrees, "liferay-portal-x")
+		cache = os.path.join(self.root, "repos", "liferay-binaries-cache-2020")
+
+		write(os.path.join(cache, "data.jar"), "data")
+		write(os.path.join(home, ".lfr-worktree"), "branch=x\n")
+		os.symlink(cache, os.path.join(home, "liferay-binaries-cache-2020"))
+
+		result = self.bash('_lfrWorktreeRemoveHome "%s"' % home)
+
+		self.assertFalse(os.path.exists(home), result.stderr)
+		self.assertEqual("data", read(os.path.join(cache, "data.jar")))
+
+	def test_keeps_a_home_that_holds_more(self):
+		home = os.path.join(self.worktrees, "liferay-portal-x")
+
+		write(os.path.join(home, ".lfr-worktree"), "branch=x\n")
+		write(os.path.join(home, "bundles", "portal-ext.properties"), "x")
+
+		result = self.bash('_lfrWorktreeRemoveHome "%s"' % home)
+
+		self.assertIn("still holds: bundles", result.stderr)
+		self.assertTrue(os.path.isfile(os.path.join(home, ".lfr-worktree")))
+
+	def test_keeps_a_home_with_a_real_cache_folder(self):
+		home = os.path.join(self.worktrees, "liferay-portal-x")
+
+		write(os.path.join(home, ".lfr-worktree"), "branch=x\n")
+		write(os.path.join(home, "liferay-binaries-cache-2020", "data.jar"), "data")
+
+		self.bash('_lfrWorktreeRemoveHome "%s"' % home)
+
+		self.assertEqual("data", read(os.path.join(home, "liferay-binaries-cache-2020", "data.jar")))
+
+	def test_empty_argument_is_a_no_op(self):
+		result = self.bash('_lfrWorktreeRemoveHome ""; echo "rc=$?"')
+
+		self.assertEqual("rc=0", result.stdout.strip())
+
+
+class RemoveTest(LfrWorktreeTestCase):
+
+	def remove(self, *args):
+		return self.bash("lfrWorktreeRemove " + " ".join(args))
+
+	def test_removes_only_its_own_worktree_branch_bundle_and_database(self):
+		home_a = self.make_worktree("LPD-1")
+		home_b = self.make_worktree("LPD-2")
+
+		result = self.remove("LPD-1")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertFalse(os.path.exists(home_a))
+		self.assertNotIn("LPD-1", self.branches())
+		self.assertEqual(["portal-lpd-2"], self.dbs())
+		self.assertEqual(1, len(self.psql_calls("drop database")))
+
+		# The other worktree, its branch, its bundle, and its database stay.
+		self.assertIn("LPD-2", self.branches())
+		self.assertTrue(os.path.isfile(os.path.join(home_b, ".lfr-worktree")))
+		self.assertTrue(os.path.isfile(os.path.join(home_b, "portal", "app.server.properties")))
+		self.assertTrue(os.path.isfile(os.path.join(home_b, "bundles", "portal-ext.properties")))
+		self.assertTrue(os.path.isfile(os.path.join(self.source_bundle, "portal-ext.properties")))
+		self.assertTrue(os.path.isdir(os.path.join(self.root, "repos", "liferay-binaries-cache-2020")))
+		self.assertIn(
+			os.path.join(home_b, "portal"), self.git(self.clone, "worktree", "list"))
+
+	def test_a_branch_with_a_longer_name_is_not_taken(self):
+		# git lists the main worktree first, and the order of the others comes
+		# from readdir. Thus the clone has LPD-10, so that LPD-10 is first.
+		self.git(self.clone, "checkout", "-q", "-b", "LPD-10")
+
+		home = self.make_worktree("LPD-1")
+
+		result = self.remove("LPD-1")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertFalse(os.path.exists(home))
+		self.assertEqual("LPD-10", self.git(self.clone, "branch", "--show-current"))
+		self.assertTrue(os.path.isfile(os.path.join(self.clone, "app.server.properties")))
+		self.assertNotIn("LPD-1", self.branches())
+
+	def test_clears_only_the_intellij_state_of_its_own_project(self):
+		home_a = self.make_worktree("LPD-1")
+		home_b = self.make_worktree("LPD-2")
+		dir_a = os.path.join(home_a, "portal")
+		dir_b = os.path.join(home_b, "portal")
+		caches = os.path.join(self.root, "xdg-cache", "JetBrains", "IntelliJIdea2025.1", "index")
+		recent = os.path.join(
+			self.root, "xdg-config", "JetBrains", "IntelliJIdea2025.1", "options",
+			"recentProjects.xml")
+
+		os.makedirs(os.path.join(caches, "portal." + idea_hash(dir_a)))
+		os.makedirs(os.path.join(caches, "portal." + idea_hash(dir_b)))
+		write(
+			recent,
+			"<application>\n  <map>\n"
+			"    <entry key=\"%s\">\n      <value />\n    </entry>\n"
+			"    <entry key=\"%s\">\n      <value />\n    </entry>\n"
+			"  </map>\n</application>" % (dir_a, dir_b))
+
+		self.remove("LPD-1")
+
+		self.assertEqual(["portal." + idea_hash(dir_b)], os.listdir(caches))
+		self.assertNotIn(dir_a, read(recent))
+		self.assertIn(dir_b, read(recent))
+
+	def test_keeps_a_database_that_another_bundle_uses(self):
+		home = self.make_worktree("LPD-1")
+
+		write(os.path.join(self.bundles, "other", "portal-ext.properties"), portal_ext("portal-lpd-1"))
+
+		result = self.remove("LPD-1")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertFalse(os.path.exists(home))
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+		self.assertEqual([], self.psql_calls("drop database"))
+		self.assertIn("other bundles still point at it", result.stderr)
+
+	def test_keep_bundle_keeps_the_bundle_and_the_database(self):
+		home = self.make_worktree("LPD-1")
+
+		result = self.remove("LPD-1", "--keep-bundle")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertTrue(os.path.isfile(os.path.join(home, "bundles", "portal-ext.properties")))
+		self.assertTrue(os.path.isfile(os.path.join(home, ".lfr-worktree")))
+		self.assertFalse(os.path.exists(os.path.join(home, "portal")))
+		self.assertNotIn("LPD-1", self.branches())
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+
+	def test_keep_database_deletes_the_bundle_only(self):
+		home = self.make_worktree("LPD-1")
+
+		result = self.remove("LPD-1", "--keep-database")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertFalse(os.path.exists(home))
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+		self.assertEqual([], self.psql_calls("drop database"))
+
+	def test_refuses_while_its_tomcat_runs(self):
+		home = self.make_worktree("LPD-1")
+
+		write(
+			os.path.join(self.state, "ps"),
+			"java -Dcatalina.base=%s/bundles/tomcat-10.1 -Dx=y\n" % home)
+
+		result = self.remove("LPD-1")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("a Tomcat is running", result.stderr)
+		self.assertTrue(os.path.isdir(os.path.join(home, "portal")))
+		self.assertIn("LPD-1", self.branches())
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+
+	def test_a_tomcat_of_another_bundle_does_not_block(self):
+		self.make_worktree("LPD-1")
+
+		write(
+			os.path.join(self.state, "ps"),
+			"java -Dcatalina.base=%s/tomcat-10.1\n" % self.source_bundle)
+
+		result = self.remove("LPD-1")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertNotIn("LPD-1", self.branches())
+
+	def test_refuses_a_master_like_branch(self):
+		for branch in ("master", "master-ee", "origin/master"):
+			result = self.remove(branch)
+
+			self.assertEqual(1, result.returncode)
+			self.assertIn("master-like", result.stderr)
+
+		self.assertIn("master", self.branches())
+
+	def test_refuses_the_branch_of_the_current_checkout(self):
+		home = self.make_worktree("LPD-1")
+
+		result = self.bash("lfrWorktreeRemove LPD-1", cwd=os.path.join(home, "portal"))
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("is checked out here", result.stderr)
+		self.assertTrue(os.path.isdir(os.path.join(home, "portal")))
+
+	def test_branch_with_no_worktree(self):
+		self.git(self.clone, "branch", "LPD-3")
+
+		result = self.remove("LPD-3")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("no worktree has LPD-3", result.stderr)
+		self.assertIn("LPD-3", self.branches())
+
+	def test_unmerged_branch_needs_force(self):
+		home = self.make_worktree("LPD-1")
+		checkout = os.path.join(home, "portal")
+
+		self.git(checkout, "commit", "-q", "--allow-empty", "-m", "Work")
+
+		result = self.remove("LPD-1")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("is unmerged", result.stderr)
+		self.assertIn("LPD-1", self.branches())
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+
+	def test_force_deletes_an_unmerged_branch(self):
+		home = self.make_worktree("LPD-1")
+
+		self.git(os.path.join(home, "portal"), "commit", "-q", "--allow-empty", "-m", "Work")
+
+		result = self.remove("LPD-1", "--force")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertNotIn("LPD-1", self.branches())
+		self.assertFalse(os.path.exists(home))
+		self.assertEqual([], self.dbs())
+
+	def test_dirty_worktree_needs_force(self):
+		home = self.make_worktree("LPD-1")
+
+		write(os.path.join(home, "portal", "new.txt"), "work")
+
+		result = self.remove("LPD-1")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("worktree has changes", result.stderr)
+		self.assertEqual("work", read(os.path.join(home, "portal", "new.txt")))
+		self.assertIn("LPD-1", self.branches())
+
+	def test_unknown_option(self):
+		result = self.remove("LPD-1", "--keep-all")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("unknown option --keep-all", result.stderr)
+
+
+class RenameDatabaseTest(LfrWorktreeTestCase):
+
+	def rename(self, properties):
+		path = os.path.join(self.root, "p", "portal-ext.properties")
+
+		write(path, properties)
+
+		return self.bash(
+			'_lfrWorktreeRenameDatabase "%s" portal-a portal-b; echo "rc=$?"' % path)
+
+	def test_renames_the_database(self):
+		write(os.path.join(self.state, "dbs"), "portal-a\nportal-ab\n")
+
+		result = self.rename(portal_ext("portal-a"))
+
+		self.assertEqual("rc=0", result.stdout.strip())
+		self.assertEqual(["portal-b", "portal-ab"], self.dbs())
+
+	def test_missing_database_returns_2(self):
+		result = self.rename(portal_ext("portal-a"))
+
+		self.assertEqual("rc=2", result.stdout.strip())
+		self.assertEqual([], self.psql_calls("alter database"))
+
+	def test_failed_rename_returns_1(self):
+		write(os.path.join(self.state, "dbs"), "portal-a\n")
+		write(os.path.join(self.state, "psql_fail"))
+
+		result = self.rename(portal_ext("portal-a"))
+
+		self.assertEqual("rc=1", result.stdout.strip())
+		self.assertEqual(["portal-a"], self.dbs())
+
+	def test_not_postgresql_returns_1(self):
+		result = self.rename("jdbc.default.url=jdbc:mysql://localhost/portal-a\n")
+
+		self.assertEqual("rc=1", result.stdout.strip())
+		self.assertEqual([], self.psql_calls(""))
+
+	def test_connection_without_a_port_uses_5432(self):
+		write(os.path.join(self.state, "dbs"), "portal-a\n")
+
+		self.rename(
+			"jdbc.default.url=jdbc:postgresql://dbhost/portal-a\n"
+			"jdbc.default.username=u\n")
+
+		self.assertTrue(self.psql_calls("-h dbhost -p 5432 -U u"))
+
+
+class RenameTest(LfrWorktreeTestCase):
+
+	def test_moves_the_home_branch_bundle_and_database(self):
+		old_home = self.make_worktree("LPD-1")
+		other_home = self.make_worktree("LPD-2")
+		old_dir = os.path.join(old_home, "portal")
+
+		state = os.path.join(old_home, "bundles", "osgi", "state")
+		setenv = os.path.join(old_home, "bundles", "tomcat-10.1", "bin", "setenv.sh")
+		gradle = os.path.join(old_dir, ".gradle", "gradle.properties")
+
+		write(os.path.join(state, "cache"), "x")
+		write(setenv, "AGENT=%s/bundles/jacoco.jar DEST=%s/build\n" % (old_home, old_dir))
+		write(gradle, "liferay.home=%s/bundles\nother=/keep/me\n" % old_home)
+
+		result = self.bash("lfrWorktreeRename LPD-1 LPD-5")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		new_home = self.home_of("LPD-5")
+
+		self.assertFalse(os.path.exists(old_home))
+		self.assertTrue(os.path.isdir(os.path.join(new_home, "portal")))
+		self.assertEqual(
+			"LPD-5", self.git(os.path.join(new_home, "portal"), "branch", "--show-current"))
+		self.assertNotIn("LPD-1", self.branches())
+		self.assertEqual(["portal-lpd-5", "portal-lpd-2"], self.dbs())
+		self.assertIn(
+			"/portal-lpd-5?",
+			read(os.path.join(new_home, "bundles", "portal-ext.properties")))
+		self.assertFalse(os.path.exists(os.path.join(new_home, "bundles", "osgi", "state")))
+		self.assertEqual(
+			"AGENT=%s/bundles/jacoco.jar DEST=%s/portal/build\n" % (new_home, new_home),
+			read(os.path.join(new_home, "bundles", "tomcat-10.1", "bin", "setenv.sh")))
+		self.assertEqual(
+			"liferay.home=%s/bundles\nother=/keep/me\n" % new_home,
+			read(os.path.join(new_home, "portal", ".gradle", "gradle.properties")))
+
+		marker = read(os.path.join(new_home, ".lfr-worktree"))
+
+		self.assertIn("branch=LPD-5\n", marker)
+		self.assertIn("database=portal-lpd-5\n", marker)
+
+		# The other worktree stays as it is.
+		self.assertIn("LPD-2", self.branches())
+		self.assertIn(
+			"/portal-lpd-2?",
+			read(os.path.join(other_home, "bundles", "portal-ext.properties")))
+
+	def test_keep_database_keeps_the_database_name(self):
+		self.make_worktree("LPD-1")
+
+		result = self.bash("lfrWorktreeRename LPD-1 LPD-5 --keep-database")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		new_home = self.home_of("LPD-5")
+
+		self.assertIn("LPD-5", self.branches())
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+		self.assertEqual([], self.psql_calls("alter database"))
+		self.assertIn(
+			"/portal-lpd-1?",
+			read(os.path.join(new_home, "bundles", "portal-ext.properties")))
+		self.assertIn("database=portal-lpd-1\n", read(os.path.join(new_home, ".lfr-worktree")))
+
+	def test_failed_database_rename_keeps_the_old_url(self):
+		self.make_worktree("LPD-1")
+
+		write(os.path.join(self.state, "psql_fail"))
+
+		result = self.bash("lfrWorktreeRename LPD-1 LPD-5")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn(
+			"/portal-lpd-1?",
+			read(os.path.join(self.home_of("LPD-5"), "bundles", "portal-ext.properties")))
+
+	def test_missing_database_is_created_under_the_new_name(self):
+		self.make_worktree("LPD-1")
+
+		write(os.path.join(self.state, "dbs"))
+
+		result = self.bash("lfrWorktreeRename LPD-1 LPD-5")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(["portal-lpd-5"], self.dbs())
+		self.assertIn(
+			"/portal-lpd-5?",
+			read(os.path.join(self.home_of("LPD-5"), "bundles", "portal-ext.properties")))
+
+	def test_refuses_a_branch_that_exists(self):
+		home = self.make_worktree("LPD-1")
+
+		self.git(self.clone, "branch", "LPD-5")
+
+		result = self.bash("lfrWorktreeRename LPD-1 LPD-5")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("branch LPD-5 already exists", result.stderr)
+		self.assertTrue(os.path.isdir(home))
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+
+	def test_refuses_a_home_that_exists(self):
+		home = self.make_worktree("LPD-1")
+
+		write(os.path.join(self.home_of("LPD-5"), "keep.txt"), "mine")
+
+		result = self.bash("lfrWorktreeRename LPD-1 LPD-5")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("already exists", result.stderr)
+		self.assertTrue(os.path.isdir(home))
+		self.assertIn("LPD-1", self.branches())
+
+	def test_refuses_while_its_tomcat_runs(self):
+		home = self.make_worktree("LPD-1")
+
+		write(
+			os.path.join(self.state, "ps"),
+			"java -Dcatalina.base=%s/bundles/tomcat-10.1\n" % home)
+
+		result = self.bash("lfrWorktreeRename LPD-1 LPD-5")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("a Tomcat is running", result.stderr)
+		self.assertTrue(os.path.isdir(home))
+		self.assertEqual(["portal-lpd-1"], self.dbs())
+
+	def test_refuses_a_master_like_branch(self):
+		result = self.bash("lfrWorktreeRename master LPD-5")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("master-like", result.stderr)
+
+	def test_refuses_the_clone_itself(self):
+		self.git(self.clone, "checkout", "-q", "-b", "LPD-7")
+
+		result = self.bash("lfrWorktreeRename LPD-7 LPD-8")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("is the clone itself", result.stderr)
+		self.assertIn("LPD-7", self.branches())
+
+	def test_nothing_to_do(self):
+		self.make_worktree("LPD-1")
+
+		result = self.bash("lfrWorktreeRename LPD-1 LPD-1")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("is already its name", result.stderr)
+
+	def test_brings_the_rest_onto_a_branch_renamed_by_hand(self):
+		self.make_worktree("LPD-1")
+
+		self.git(self.clone, "branch", "-m", "LPD-1", "LPD-5")
+
+		result = self.bash("lfrWorktreeRename LPD-5 LPD-5")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertTrue(os.path.isdir(os.path.join(self.home_of("LPD-5"), "portal")))
+		self.assertEqual(["portal-lpd-5"], self.dbs())
+
+
+class NotTestedTest(unittest.TestCase):
+
+	@unittest.skip(
+		"lfrWorktree with LFR_WORKTREE_SOURCES: _lfrWorktreeCopyBundle runs rsync of a "
+		"real built bundle and reads a build stamp of lfrAntAll; out of scope.")
+	def test_copy_bundle(self):
+		pass
+
+	@unittest.skip(
+		"lfrWorktreePull: needs gh and a fetch from GitHub. The missing '|| return' "
+		"after cd at lfr-worktree.sh:2538 has no effect: the next statement is "
+		"'return 1' in both cases.")
+	def test_pull(self):
+		pass
+
+
+if __name__ == "__main__":
+	unittest.main()
