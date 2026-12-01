@@ -2535,7 +2535,7 @@ lfrWorktreePull() {
 
 	local back="${PWD}"
 	cd "${clone}" || return 1
-	lfrWorktree "${branch}" "$@" || { cd "${back}"; return 1; }
+	lfrWorktree "${branch}" "$@" || { cd "${back}" || :; return 1; }
 }
 
 # Short aliases.
