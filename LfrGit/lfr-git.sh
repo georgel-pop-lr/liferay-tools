@@ -86,10 +86,11 @@ _lfrGitHelp() {
 		                       LFR_GIT_REBASE_ALL_EXCLUDE, aborting any that
 		                       conflict), -f forces the rebase, -o cuts at the
 		                       branch's own fork point, -p then force-pushes it
-		                       (not with -a). A <keys>-release-<x> branch first
-		                       updates release-<x>, then rebases onto it, never
-		                       onto master; a patch or build patch branch (built
-		                       on an update tag) is not rebased at all
+		                       (not with -a). A <keys>-release-<x> or
+		                       <keys>-7.N.x branch first updates its release
+		                       branch, then rebases onto it, never onto master;
+		                       a patch or build patch branch (built on an update
+		                       or fix pack tag) is not rebased at all
 		  lfrGitUpdateBranch [branch] [-n]
 		                       update one branch (e.g. release-2026.q1) from
 		                       upstream and push it to your fork; the branch
@@ -318,10 +319,14 @@ _lfrGitRebaseTarget() {
 }
 
 # Is <branch> a patch or build patch branch? That is a branch built on an update
-# tag (2025.q1.22, 7.4.13-u88), not on a release branch or on master: "fix-pack"
-# in its name, a fix-pack tag merged in, or an update tag at most
-# LFR_GIT_REBASE_MAX commits back on its first-parent line. A release branch sits
-# hundreds of commits past its last update tag, and master past all of them.
+# tag (2025.q1.22, 7.4.13-u88) or, before the quarterly releases, on a fix pack
+# tag (fix-pack-dxp-36-7310, fix-pack-de-85-7010, fix-pack-base-7413) or a GA
+# tag (7.3.10-ga1): the bases Patcher Portal builds on (getLiferayVersion in
+# liferay-faster-deploy/patcher/patcher.js). That is a branch not on a
+# release branch or on master: "fix-pack" in its name, a fix-pack tag merged in,
+# or one of those tags at most LFR_GIT_REBASE_MAX commits back on its
+# first-parent line. A release branch sits hundreds of commits past its last
+# such tag, and master past all of them.
 # Args: <branch>
 _lfrGitIsPatchBranch() {
 	local branch="${1}" max="${LFR_GIT_REBASE_MAX:-100}" desc
@@ -332,26 +337,55 @@ _lfrGitIsPatchBranch() {
 	fi
 	desc="$(git describe --tags --first-parent \
 		--match '[0-9][0-9][0-9][0-9].q[1-4].[0-9]*' --match '7.[0-9]*.[0-9]*-u[0-9]*' \
+		--match 'fix-pack-de-*' --match 'fix-pack-dxp-*' --match 'fix-pack-base-*' \
+		--match '[0-9]*-ga[0-9]*' \
 		"${branch}" 2>/dev/null)" || return 1
 	# <tag>-<distance>-g<sha>, or the bare tag when the branch sits on it.
 	[[ "${desc}" =~ -([0-9]+)-g[0-9a-f]+$ ]] || return 0
 	[ "${BASH_REMATCH[1]}" -le "${max}" ]
 }
 
-# What <branch> is built on: "release <release-branch>" for a branch named
-# <keys>-release-<x> (the backport skill names them so), "patch" for a patch or
-# build patch branch (see _lfrGitIsPatchBranch), and "master" for the rest.
+# What <branch> is built on, from the <keys>-<target> name the backport skill
+# gives it: "release <release-branch>" for a quarterly release branch
+# (<keys>-release-2026.q1) or a maintenance branch of the versions before them
+# (<keys>-7.3.x, <keys>-7.3.x-private), "patch" for a patch or build patch branch
+# (see _lfrGitIsPatchBranch), then a release branch found from the commits when
+# the name does not say it, and "master" for the rest.
 # Args: <branch>
 _lfrGitBranchBase() {
 	local branch="${1}"
 	case "${branch}" in
 	*-release-*) echo "release release-${branch##*-release-}"; return 0 ;;
 	esac
+	if [[ "${branch}" =~ -(7\.[0-9]+\.x(-private)?)$ ]]; then
+		echo "release ${BASH_REMATCH[1]}"
+		return 0
+	fi
 	if _lfrGitIsPatchBranch "${branch}"; then
 		echo patch
-	else
-		echo master
+		return 0
 	fi
+
+	# A name that does not say it, such as 7.3.x_LPS-151965: a branch with more
+	# than LFR_GIT_REBASE_MAX commits off master is on the release branch that
+	# leaves the fewest, if one leaves at most that many.
+	local remote="${LFR_GIT_UPSTREAM_REMOTE}" max="${LFR_GIT_REBASE_MAX:-100}"
+	local n ref best="" best_n=""
+	if [ "$(git rev-list --count --max-count=$((max + 1)) "${branch}" --not "${remote}/master" 2>/dev/null || echo 0)" -gt "${max}" ]; then
+		while read -r ref; do
+			[[ "${ref#"${remote}"/}" =~ ^(7\.[0-9]+\.x(-private)?|release-[0-9]{4}\.q[1-4])$ ]] || continue
+			n="$(git rev-list --count --max-count=$((max + 1)) "${branch}" --not "${ref}")" || continue
+			if [ "${n}" -le "${max}" ] && { [ -z "${best_n}" ] || [ "${n}" -lt "${best_n}" ]; }; then
+				best="${ref#"${remote}"/}"
+				best_n="${n}"
+			fi
+		done < <(git for-each-ref --format='%(refname:short)' "refs/remotes/${remote}/7.*" "refs/remotes/${remote}/release-*")
+		if [ -n "${best}" ]; then
+			echo "release ${best}"
+			return 0
+		fi
+	fi
+	echo master
 }
 
 # Where -r and -a sync <branch> to, set in _LFR_GIT_SYNC_TARGET. A patch or build
@@ -367,7 +401,7 @@ _lfrGitSyncTarget() {
 	base="$(_lfrGitBranchBase "${branch}")"
 	case "${base}" in
 	patch)
-		echo "${branch} is a patch or build patch branch (built on an update tag); not syncing it."
+		echo "${branch} is a patch or build patch branch (built on an update or fix pack tag); not syncing it."
 		return 2
 		;;
 	release\ *)

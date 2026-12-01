@@ -1166,6 +1166,122 @@ class UpdateMasterTest(LfrGitTestCase):
 		self.assertEqual(1, result.returncode)
 		self.assertIn("syncs only with upstream/release-2026.q1", result.stdout)
 
+	def testMaintenanceBranchIsUpdatedFirstThenRebasedOntoIt(self):
+		self.allowPushToUpstream()
+
+		seed = self.seedClone()
+
+		self.git(seed, "checkout", "-q", "-b", "7.3.x", "master~2")
+		self.commit(seed, "maintenance1")
+		self.git(seed, "push", "-q", self.upstream, "7.3.x")
+		self.git(self.work, "fetch", "-q", "upstream", "7.3.x")
+		self.git(
+			self.work, "checkout", "-q", "-b", "LPS-5-7.3.x", "upstream/7.3.x")
+		self.commit(self.work, "backport73-own")
+		newMaintenance = self.commit(seed, "maintenance2")
+		self.git(seed, "push", "-q", self.upstream, "7.3.x")
+
+		result = self.bash(self.work, "lfrGitUpdateMaster -r")
+
+		self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+		self.assertEqual(newMaintenance, self.head(self.work, "7.3.x"))
+		self.assertEqual(newMaintenance, self.head(self.work, "LPS-5-7.3.x~1"))
+		self.assertNotEqual(
+			"0", self.git(
+				self.work, "rev-list", "--count", "LPS-5-7.3.x..upstream/master"))
+
+	def testPatchBranchOnAFixPackTagIsNotSynced(self):
+		self.allowPushToUpstream()
+
+		seed = self.seedClone()
+
+		self.git(seed, "checkout", "-q", "-b", "fixpackline", "master~2")
+		self.commit(seed, "fix-pack-content")
+		self.git(seed, "tag", "fix-pack-dxp-36-7310")
+		self.git(seed, "push", "-q", self.upstream, "refs/tags/fix-pack-dxp-36-7310")
+		self.git(
+			self.work, "fetch", "-q", "upstream",
+			"refs/tags/fix-pack-dxp-36-7310:refs/tags/fix-pack-dxp-36-7310")
+		self.git(
+			self.work, "checkout", "-q", "-b", "LPS-6-hotfix",
+			"fix-pack-dxp-36-7310")
+		patch = self.commit(self.work, "fixpack-own")
+
+		result = self.bash(self.work, "lfrGitUpdateMaster -r")
+
+		self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+		self.assertIn("is a patch or build patch branch", result.stdout)
+		self.assertEqual(patch, self.head(self.work, "LPS-6-hotfix"))
+
+	def pushMaintenanceLine(self, seed, commits):
+		self.git(seed, "checkout", "-q", "-b", "7.3.x", "master~2")
+
+		for index in range(commits):
+			self.commit(seed, "maintenance-line-%d" % index)
+
+		self.git(seed, "push", "-q", self.upstream, "7.3.x")
+		self.git(self.work, "fetch", "-q", "upstream", "7.3.x")
+
+	def testBranchBaseFromTheNameTheTagsAndTheCommits(self):
+		self.allowPushToUpstream()
+
+		seed = self.seedClone()
+
+		self.pushMaintenanceLine(seed, 3)
+
+		# A GA tag on a line of its own.
+		self.git(seed, "checkout", "-q", "-b", "galine", "master~2")
+		self.commit(seed, "ga-content")
+		self.git(seed, "tag", "7.3.10-ga1")
+		self.git(seed, "push", "-q", self.upstream, "refs/tags/7.3.10-ga1")
+		self.git(
+			self.work, "fetch", "-q", "upstream",
+			"refs/tags/7.3.10-ga1:refs/tags/7.3.10-ga1")
+		self.git(self.work, "branch", "-q", "LPS-8-hotfix", "7.3.10-ga1")
+
+		# A branch on 7.3.x whose name does not end with the release.
+		self.git(self.work, "checkout", "-q", "-b", "7.3.x_LPS-7", "upstream/7.3.x")
+		self.commit(self.work, "misnamed-own")
+		self.git(self.work, "checkout", "-q", "LPD-1")
+
+		cases = {
+			"LPD-1": "master",
+			"LPD-4-release-2026.q2": "release release-2026.q2",
+			"LPS-9-7.3.x": "release 7.3.x",
+			"LPS-9-7.3.x-private": "release 7.3.x-private",
+			"LPS-8-hotfix": "patch",
+			"LPS-10-fix-pack-dxp-16-7110": "patch",
+			"7.3.x_LPS-7": "release 7.3.x",
+		}
+
+		for branch, expected in cases.items():
+			with self.subTest(branch=branch):
+				result = self.bash(
+					self.work,
+					"LFR_GIT_REBASE_MAX=2\n_lfrGitBranchBase '%s'" % branch)
+
+				self.assertEqual(
+					expected, result.stdout.strip(),
+					result.stdout + result.stderr)
+
+	def testBranchWithNoReleaseInTheNameIsRebasedOntoItsRelease(self):
+		self.allowPushToUpstream()
+
+		seed = self.seedClone()
+
+		self.pushMaintenanceLine(seed, 3)
+		self.git(self.work, "checkout", "-q", "-b", "7.3.x_LPS-7", "upstream/7.3.x")
+		self.commit(self.work, "misnamed-own")
+		newMaintenance = self.commit(seed, "maintenance-new")
+		self.git(seed, "push", "-q", self.upstream, "7.3.x")
+
+		result = self.bash(
+			self.work, "LFR_GIT_REBASE_MAX=2\nlfrGitUpdateMaster -r")
+
+		self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+		self.assertEqual(newMaintenance, self.head(self.work, "7.3.x"))
+		self.assertEqual(newMaintenance, self.head(self.work, "7.3.x_LPS-7~1"))
+
 	def testAllSkipsPatchBranchAndRebasesTheOthers(self):
 		wt = os.path.join(self.root, "wt-build")
 
