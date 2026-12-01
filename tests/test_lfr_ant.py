@@ -750,7 +750,7 @@ class LfrAntLogFileTest(LfrAntTestCase):
 
 	PATTERN = r"_(\d{8}-\d{6})\.log"
 
-	def log_file(self, kind="", cwd=None):
+	def log_file(self, kind="ant-all", cwd=None):
 		result = self.bash("_lfrAntLogFile " + kind, cwd=cwd)
 
 		self.assertEqual(0, result.returncode, result.stderr)
@@ -767,7 +767,8 @@ class LfrAntLogFileTest(LfrAntTestCase):
 		self.assertEqual(folder, os.path.dirname(path))
 		self.assertTrue(os.path.isdir(folder))
 
-		match = re.fullmatch(re.escape(folder + "/liferay-portal") + self.PATTERN, path)
+		match = re.fullmatch(
+			re.escape(folder + "/liferay-portal_ant-all") + self.PATTERN, path)
 
 		self.assertTrue(match, path)
 		self.assertTrue(before <= match.group(1) <= after)
@@ -778,6 +779,14 @@ class LfrAntLogFileTest(LfrAntTestCase):
 
 		self.assertRegex(
 			path, re.escape(self.logs + "/liferay-portal/liferay-portal_precheck") + self.PATTERN)
+
+	# Each log name holds the action, so a log with no kind is refused.
+	def test_a_log_without_a_kind_is_refused(self):
+		result = self.bash("_lfrAntLogFile")
+
+		self.assertNotEqual(0, result.returncode)
+		self.assertEqual("", result.stdout)
+		self.assertIn("a log needs a kind", result.stderr)
 
 	def test_the_subfolder_of_the_clone(self):
 		sub = os.path.join(self.clone, "modules", "apps")
@@ -794,7 +803,7 @@ class LfrAntLogFileTest(LfrAntTestCase):
 
 		self.assertRegex(
 			self.log_file(cwd=worktree),
-			re.escape(self.logs + "/liferay-portal-LPD-1/liferay-portal-LPD-1") + self.PATTERN)
+			re.escape(self.logs + "/liferay-portal-LPD-1/liferay-portal-LPD-1_ant-all") + self.PATTERN)
 
 	# Each nested worktree (liferay-portal-<branch>/portal, with the marker) gets
 	# the folder of its home, not one shared logs/portal folder.
@@ -825,7 +834,7 @@ class LfrAntLogFileTest(LfrAntTestCase):
 
 		self.assertRegex(
 			self.log_file(cwd=clone),
-			re.escape(self.logs + "/portal/portal") + self.PATTERN)
+			re.escape(self.logs + "/portal/portal_ant-all") + self.PATTERN)
 
 	def test_outside_a_repo_uses_the_current_folder(self):
 		outside = os.path.join(self.root, "outside")

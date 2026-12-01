@@ -50,7 +50,7 @@ forwarded) bypasses guards 1 and 2 only. All other arguments are forwarded to
 ## The build log
 
 Each `lfrAntAll` run writes its full output to
-`LfrBuild/logs/<worktree>/<worktree>_<YYYYmmdd-HHMMSS>.log`, with the start time,
+`LfrBuild/logs/<worktree>/<worktree>_ant-all_<YYYYmmdd-HHMMSS>.log`, with the start time,
 the repo, HEAD, the bundle, and the command at the top, and the end time, the exit
 code, and the time it took at the bottom. When the build fails, it prints the error
 lines of the log (yarn, javac, the Gradle "What went wrong" block, and `BUILD

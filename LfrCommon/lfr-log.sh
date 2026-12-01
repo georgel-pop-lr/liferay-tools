@@ -9,14 +9,21 @@
 # (<home>/portal, with the marker in <home>), it is <home>. The logs older than
 # 30 days are deleted. The .gitignore of lfrTools ignores each logs folder.
 #
-#     _lfrLogFile <logs dir> [kind]                  echo the path of a new log
+#     _lfrLogFile <logs dir> <kind>                  echo the path of a new log
 #     _lfrLogRun <logs dir> <kind> <function> [args] run a command with a log
 
 # Echo the path of a new log file for the worktree where the command runs, and
-# delete the logs older than 30 days in <logs dir>. With a kind in $2 (for
-# example precheck), the kind goes between the worktree and the time in the name.
+# delete the logs older than 30 days in <logs dir>. The kind in $2 is the action
+# (for example ant-all or precheck). It goes between the worktree and the time in
+# the name, so each log name tells what ran. A call with no kind is refused.
 _lfrLogFile() {
-	local logs="${1}" kind="${2:+_${2}}" root name dir
+	local logs="${1}" kind="${2-}" root name dir
+
+	if [ -z "${kind}" ]; then
+		echo "_lfrLogFile: a log needs a kind, for example ant-all" >&2
+		return 1
+	fi
+
 	root="$(git rev-parse --show-toplevel 2>/dev/null)" || root="${PWD}"
 	name="$(basename "${root}")"
 
@@ -30,7 +37,7 @@ _lfrLogFile() {
 	dir="${logs}/${name}"
 	mkdir -p "${dir}"
 	find "${logs}" -name '*.log' -mtime +30 -delete 2>/dev/null
-	printf '%s/%s%s_%s.log\n' "${dir}" "${name}" "${kind}" "$(date '+%Y%m%d-%H%M%S')"
+	printf '%s/%s_%s_%s.log\n' "${dir}" "${name}" "${kind}" "$(date '+%Y%m%d-%H%M%S')"
 }
 
 # Run <function> with its args in this shell, and copy its output (stdout and

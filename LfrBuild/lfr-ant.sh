@@ -330,7 +330,7 @@ lfrAntAll() {
 	echo "Command: ant all${antargs[*]:+ ${antargs[*]}}"
 
 	local log
-	log="$(_lfrAntLogFile)"
+	log="$(_lfrAntLogFile ant-all)" || return 1
 	echo "Log    : ${log}"
 	echo
 
@@ -526,9 +526,8 @@ _lfrAntAllNeededChanges() {
 _LFR_ANT_LOG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/logs"
 
 # Echo the path of a new log file in the folder of the worktree where lfrAntAll
-# runs, named after the start time, and delete the logs older than 30 days. With
-# a kind in $1 (for example precheck), the kind goes between the worktree and the
-# time in the name.
+# runs, named after the action in $1 (ant-all or precheck) and the start time,
+# and delete the logs older than 30 days.
 _lfrAntLogFile() {
 	_lfrLogFile "${_LFR_ANT_LOG_DIR}" "${1-}"
 }
