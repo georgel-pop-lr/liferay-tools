@@ -1080,10 +1080,8 @@ class PlanTest(TriageTestCase):
 		self.assertEqual(second["supersede"], 12)
 		self.assertIn("Reviewer of #12: alice.", output)
 
-	# Bug: triage.py:1108 appends a copy of the supersede dict to the report,
-	# so the "moved" value that triage.py:1137 sets later never reaches the
-	# report, and the report always says "Changed the pick: no".
-	@unittest.expectedFailure
+	# The report shows that the supersede reviewer is not the reviewer that
+	# the score picks.
 	def test_report_says_that_the_supersede_changed_the_pick(self):
 		self.add_trivial_and_supersede()
 

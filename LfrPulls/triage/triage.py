@@ -1105,7 +1105,11 @@ def _plan(args, progress):
 		supersede = find_supersede(repo, pull, reviewers)
 
 		if supersede:
-			report["supersede"].append({"pull": pull, **supersede})
+			# The report keeps this same dict, so the "moved" value that the
+			# loop below sets also goes in the report.
+			supersede = {"pull": pull, **supersede}
+
+			report["supersede"].append(supersede)
 
 		hits = blamer.blame(weighed) if weighed["merge_base"] else {}
 		keys = list(dict.fromkeys(KEY_PATTERN.findall(pull["title"])))
