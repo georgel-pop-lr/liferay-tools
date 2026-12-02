@@ -631,7 +631,9 @@ lfrWorktree() {
 			${project.dir}/../bundles. The bundle gets your portal-ext.properties, on a
 			database of its own (portal-<branch>), which is created for you when
 			PostgreSQL is reachable. The binaries cache path stays ../<cache>, through
-			a link in the home folder. Run from inside any liferay-portal clone.
+			a link in the home folder. Run from inside any liferay-portal clone. A new
+			branch off the master of liferay/liferay-portal-ee is refused: make it
+			from a liferay-portal clone.
 
 			Two questions, both answered y or n:
 
@@ -716,6 +718,11 @@ lfrWorktree() {
 
 	if git show-ref --verify --quiet "refs/heads/${branch}"; then
 		exists=1
+	elif [ "${ref}" = master ] && [ "${remote}" != "${base}" ] &&
+		git remote get-url "${remote}" 2>/dev/null | command grep -Eq '[:/]liferay/liferay-portal-ee(\.git)?$'; then
+		# A branch on master in the EE clone gets the liferay-portal-ee settings in pr-check.
+		echo "lfrWorktree: ${base} is the master of liferay/liferay-portal-ee; make a branch on master from a liferay-portal clone" >&2
+		return 1
 	elif [ "${remote}" != "${base}" ] && git remote get-url "${remote}" >/dev/null 2>&1; then
 		echo "lfrWorktree: fetching ${remote} ${ref}..." >&2
 		_lfrStep "Fetch ${remote} ${ref}" git fetch "${remote}" "${ref}" || return 1

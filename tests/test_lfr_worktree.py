@@ -400,6 +400,33 @@ class LfrWorktreeTest(LfrWorktreeTestCase):
 		self.assertIn("base ref 'no-such-base' not found", result.stderr)
 		self.assertFalse(os.path.exists(self.home_of("LPD-1")))
 
+	def add_ee_upstream(self):
+		ee = os.path.join(self.root, "github", "liferay", "liferay-portal-ee.git")
+
+		subprocess.run(
+			["git", "clone", "-q", "--bare", self.clone, ee], check=True,
+			env={**self.env(), "PATH": "/usr/bin:/bin"})
+		self.git(ee, "branch", "release-2026.q1", "master")
+		self.git(self.clone, "remote", "add", "upstream", ee)
+
+	def test_refuses_a_master_branch_in_the_ee_clone(self):
+		self.add_ee_upstream()
+
+		result = self.bash("lfrWorktree LPD-1 upstream/master")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("from a liferay-portal clone", result.stderr)
+		self.assertFalse(os.path.exists(self.home_of("LPD-1")))
+		self.assertNotIn("LPD-1", self.branches())
+
+	def test_makes_a_release_branch_in_the_ee_clone(self):
+		self.add_ee_upstream()
+
+		result = self.bash("lfrWorktree LPD-1-release-2026.q1 upstream/release-2026.q1")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("LPD-1-release-2026.q1", self.branches())
+
 	def test_checks_out_a_branch_that_exists(self):
 		self.git(self.clone, "branch", "LPD-2")
 
