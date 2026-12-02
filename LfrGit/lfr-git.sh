@@ -93,14 +93,16 @@ _lfrGitHelp() {
 		                       or fix pack tag) is not rebased at all
 		  lfrGitUpdateBranch [branch] [-n]
 		                       update one branch (e.g. release-2026.q1) from
-		                       upstream and push it to your fork; the branch
+		                       upstream and push it to your fork (upstream-ee
+		                       and origin-ee in liferay-portal-ee); the branch
 		                       defaults to the one you are on, and is created
 		                       locally when you do not have it yet. -n skips
 		                       the push
 		  lfrGitCheckoutTag <tag> [branch] [-n]
 		                       check out a tag (e.g. 2026.q1.8) on a local
-		                       branch: fetch the tag from upstream, branch off
-		                       it, push the branch to your fork. The branch
+		                       branch: fetch the tag from upstream (upstream-ee
+		                       in liferay-portal-ee), branch off it, push the
+		                       branch to your fork. The branch
 		                       defaults to the tag's name and is reused when it
 		                       already exists. -n skips the push
 
@@ -174,8 +176,18 @@ lfrGitRebase() {
 	git rebase -i "HEAD~${1:-20}"
 }
 
+# The fork a branch goes to when nothing else says: origin-ee in a
+# liferay-portal-ee checkout that has it, else origin.
+_lfrGitForkRemote() {
+	if _lfrGitIsEE && git remote get-url origin-ee >/dev/null 2>&1; then
+		printf '%s\n' origin-ee
+	else
+		printf '%s\n' origin
+	fi
+}
+
 # The remote a branch is pushed to: the remote of its @{push} ref, falling back to
-# origin. Pass the source remote it mirrors (upstream, brian) to rule that one out:
+# the fork (_lfrGitForkRemote). Pass the source remote it mirrors (upstream, brian) to rule that one out:
 # a mirror tracks its source, so without remote.pushDefault set, @{push} resolves
 # right back to the source, and a mirror is never pushed to the repo it copies.
 _lfrGitPushRemote() {
@@ -183,10 +195,10 @@ _lfrGitPushRemote() {
 	push_ref="$(git rev-parse --abbrev-ref "${branch}@{push}" 2>/dev/null)"
 	case "${push_ref}" in
 	*/*) push_remote="${push_ref%%/*}" ;;
-	*) push_remote="origin" ;;
+	*) push_remote="$(_lfrGitForkRemote)" ;;
 	esac
 	if [ -n "${source_remote}" ] && [ "${push_remote}" = "${source_remote}" ]; then
-		push_remote="origin"
+		push_remote="$(_lfrGitForkRemote)"
 	fi
 	printf '%s\n' "${push_remote}"
 }
@@ -1019,7 +1031,7 @@ lfrGitUpdateMaster() {
 		push_ref="$(git rev-parse --abbrev-ref "${cur}@{push}" 2>/dev/null)"
 		case "${push_ref}" in
 		*/*) push_remote="${push_ref%%/*}" ;;
-		*) push_remote="origin" ;;
+		*) push_remote="$(_lfrGitForkRemote)" ;;
 		esac
 		echo "Force-pushing ${cur} to ${push_remote} (--force-with-lease)..."
 		_lfrStep "Push ${cur} to ${push_remote}" git push --force-with-lease "${push_remote}" "${cur}"
@@ -1038,10 +1050,14 @@ lfrGitUpdateMaster() {
 	fi
 }
 
-# The remote the release branches and patch tags come from (LFR_GIT_UPSTREAM_REMOTE,
-# default upstream). Echoes it; errors when the repo has no such remote.
+# The remote the release branches and patch tags come from: upstream-ee in a
+# liferay-portal-ee checkout that has it, else LFR_GIT_UPSTREAM_REMOTE (default
+# upstream). Echoes it; errors when the repo has no such remote.
 _lfrGitUpstreamRemote() {
 	local caller="${1}" remote="${LFR_GIT_UPSTREAM_REMOTE}"
+	if _lfrGitIsEE && git remote get-url upstream-ee >/dev/null 2>&1; then
+		remote=upstream-ee
+	fi
 	if ! git remote get-url "${remote}" >/dev/null 2>&1; then
 		echo "${caller}: this repo has no '${remote}' remote (set LFR_GIT_UPSTREAM_REMOTE in ${_lfrGitDir}/lfr-git.local.conf)." >&2
 		return 1

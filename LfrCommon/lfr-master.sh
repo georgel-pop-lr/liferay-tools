@@ -99,7 +99,7 @@ _lfrBranchBase() {
 
 	[ -n "${release}" ] || return 1
 
-	for ref in "upstream/release-${release}" "origin/release-${release}" "release-${release}"; do
+	for ref in "upstream-ee/release-${release}" "upstream/release-${release}" "origin-ee/release-${release}" "origin/release-${release}" "release-${release}"; do
 		if git rev-parse --verify -q "${ref}" >/dev/null 2>&1; then
 			printf '%s\n' "${ref}"
 			return 0

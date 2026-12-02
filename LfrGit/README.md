@@ -18,7 +18,7 @@ cp lfr-git.local.conf.example lfr-git.local.conf
 | --- | --- | --- |
 | `LFR_GIT_FORK_ORG` | Your team's fork org on GitHub | (required for sync) |
 | `LFR_GIT_UPSTREAM_ORG` | Upstream org to sync from | `liferay` |
-| `LFR_GIT_UPSTREAM_REMOTE` | Remote `lfrGitUpdateBranch` and `lfrGitCheckoutTag` take release branches and patch tags from | `upstream` |
+| `LFR_GIT_UPSTREAM_REMOTE` | Remote `lfrGitUpdateBranch` and `lfrGitCheckoutTag` take release branches and patch tags from. A liferay-portal-ee checkout with an `upstream-ee` remote uses `upstream-ee`, and pushes a branch with no push remote to `origin-ee` | `upstream` |
 | `LFR_GIT_MASTER_MIRRORS` | Master mirrors `lfrGitUpdateMaster` keeps current, as `branch:remote` pairs | `("master:upstream")` |
 | `LFR_GIT_REBASE_MAX` | Most commits a rebase may replay before it is refused, when another author wrote one of them | `100` |
 | `LFR_GIT_REBASE_ALL_EXCLUDE` | Branches `lfrGitUpdateMaster -a` leaves alone, as glob patterns | `("KEEP-*")` |
