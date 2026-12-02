@@ -419,6 +419,23 @@ class LfrWorktreeTest(LfrWorktreeTestCase):
 		self.assertFalse(os.path.exists(self.home_of("LPD-1")))
 		self.assertNotIn("LPD-1", self.branches())
 
+	def test_refuses_a_public_master_branch_in_the_ee_clone(self):
+		self.add_ee_upstream()
+		self.git(self.clone, "remote", "rename", "upstream", "upstream-ee")
+		public = os.path.join(self.root, "github", "liferay", "liferay-portal.git")
+		subprocess.run(
+			["git", "clone", "-q", "--bare", self.clone, public], check=True,
+			env={**self.env(), "PATH": "/usr/bin:/bin"})
+		self.git(self.clone, "remote", "add", "upstream", public)
+		self.git(self.clone, "fetch", "-q", "upstream")
+
+		result = self.bash("lfrWorktree LPD-1 upstream/master")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("from a liferay-portal clone", result.stderr)
+		self.assertFalse(os.path.exists(self.home_of("LPD-1")))
+		self.assertNotIn("LPD-1", self.branches())
+
 	def test_makes_a_release_branch_in_the_ee_clone(self):
 		self.add_ee_upstream()
 

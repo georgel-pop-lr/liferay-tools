@@ -719,9 +719,9 @@ lfrWorktree() {
 	if git show-ref --verify --quiet "refs/heads/${branch}"; then
 		exists=1
 	elif [ "${ref}" = master ] && [ "${remote}" != "${base}" ] &&
-		git remote get-url "${remote}" 2>/dev/null | command grep -Eq '[:/]liferay/liferay-portal-ee(\.git)?$'; then
+		git remote --verbose | command grep -Eq '[:/]liferay/liferay-portal-ee(\.git)? '; then
 		# A branch on master in the EE clone gets the liferay-portal-ee settings in pr-check.
-		echo "lfrWorktree: ${base} is the master of liferay/liferay-portal-ee; make a branch on master from a liferay-portal clone" >&2
+		echo "lfrWorktree: this is a liferay-portal-ee clone, so it takes no branch on ${base}; make a branch on master from a liferay-portal clone" >&2
 		return 1
 	elif [ "${remote}" != "${base}" ] && git remote get-url "${remote}" >/dev/null 2>&1; then
 		echo "lfrWorktree: fetching ${remote} ${ref}..." >&2
