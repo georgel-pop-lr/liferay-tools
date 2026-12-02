@@ -110,9 +110,9 @@ must resolve.
 
 It refuses to run when no branch is given, when not inside a git repo, when
 the target directory already exists, when the base ref does not resolve, or
-when a new branch would start from the `master` of a remote that points at
-`liferay/liferay-portal-ee` (make that branch from a `liferay-portal` clone, or
-pr-check gives it the `liferay-portal-ee` settings), leaving no half-made
+when a new branch would start from any `master` in a clone with a remote that
+points at `liferay/liferay-portal-ee` (make that branch from a `liferay-portal`
+clone, or pr-check gives it the `liferay-portal-ee` settings), leaving no half-made
 worktree behind; an existing branch already checked out
 elsewhere is refused by git itself. Because the new directory is named
 `liferay-portal-*`, it shows up at the top of `lfrRepos` alongside your other

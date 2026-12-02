@@ -631,9 +631,9 @@ lfrWorktree() {
 			${project.dir}/../bundles. The bundle gets your portal-ext.properties, on a
 			database of its own (portal-<branch>), which is created for you when
 			PostgreSQL is reachable. The binaries cache path stays ../<cache>, through
-			a link in the home folder. Run from inside any liferay-portal clone. A new
-			branch off the master of liferay/liferay-portal-ee is refused: make it
-			from a liferay-portal clone.
+			a link in the home folder. Run from inside any liferay-portal clone. In a
+			liferay-portal-ee clone, a new branch off any master is refused: make
+			it from a liferay-portal clone.
 
 			Two questions, both answered y or n:
 
