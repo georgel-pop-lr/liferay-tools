@@ -251,7 +251,11 @@ The hook does not log a commit, a fast-forward, `fetch`, `clone`, `gc`, or
 `pack-refs`. `git stash drop` and `git stash clear` run no transaction, so the
 hook cannot see them.
 
-Install it in each clone. The worktrees of a clone use the hook of the clone.
+Each new clone gets the hook from the Git template (`init.templateDir =
+~/.config/git/template` in `~/.gitconfig`, kept in dev-config). For a clone that
+is older than the template, link it by hand. The worktrees of a clone use the
+hook of the clone. If the Data drive is not mounted, the link is broken and Git
+skips the hook with no error.
 
 ```bash
 ln -s /media/georgelpop/Data/liferay/repos/lfrTools/LfrGit/ref-changes-hook.sh \
