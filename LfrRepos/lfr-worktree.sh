@@ -1540,6 +1540,16 @@ _lfrWorktreeDatabasePointers() {
 	done
 }
 
+# Return 0 when git branch -d accepts the branch $1. Git checks the branch against its
+# upstream when it has one, else against HEAD, so this checks the same reference.
+_lfrWorktreeBranchMerged() {
+	local reference
+
+	reference="$(git rev-parse --verify --quiet "${1}@{upstream}")" || reference=HEAD
+
+	git merge-base --is-ancestor "refs/heads/${1}" "${reference}"
+}
+
 # Drop a removed worktree's database, once nothing can still want it. $1-$4 are the host,
 # port, user and password, read before the bundle and its portal-ext.properties went, and
 # $5 the database. Leaves it and says why when its name is master-like, when any bundle
@@ -1717,6 +1727,11 @@ lfrWorktreeRemove() {
 			the projects back on exit; decline and lfrWorktreeIdeaClean finishes
 			that half later. Refuses while the bundle's Tomcat is running.
 
+			With no --force, refuses an unmerged branch before it removes
+			anything, so a rerun with --force still finds the worktree. A branch
+			is merged when git branch -d accepts it: in its upstream if it has
+			one, else in HEAD.
+
 			Drops the bundle's database too, rather than leave it orphaned, but only
 			when nothing can still want it: never a master-like name, never while any
 			portal-ext.properties or portal-setup-wizard.properties under
@@ -1837,6 +1852,14 @@ lfrWorktreeRemove() {
 		esac
 	done < <([ -n "${bundle_dir}" ] && ps -eo args |
 		grep --only-matching -- "-Dcatalina\.base=[^ ]*" | sed "s/-Dcatalina.base=//")
+
+	# Refuse an unmerged branch before anything is removed. The branch delete runs after
+	# the worktree goes, so a refusal there left the bundle and the database behind, with
+	# no worktree for a rerun with --force to find.
+	if [ -z "${force}" ] && ! _lfrWorktreeBranchMerged "${branch}"; then
+		echo "lfrWorktreeRemove: ${branch} is unmerged; rerun with --force to delete it anyway" >&2
+		return 1
+	fi
 
 	# Asked here, before anything is removed, because the answer can be "no, let me close
 	# it myself first", and being asked that once the worktree is already gone is no use.

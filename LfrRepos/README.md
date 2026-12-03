@@ -412,6 +412,11 @@ lfrWorktreeRemove LPD-12345 --force        # discard changes and delete unmerged
 lfrWorktreeRemove LPD-12345 --keep-bundle  # keep the bundle dir
 ```
 
+With no `--force`, it refuses an unmerged branch before it removes anything. A
+branch is merged when `git branch -d` accepts it: in its upstream if it has one,
+else in `HEAD`. Before 2026-12-03 the check came after the worktree was gone, so
+the bundle and the database stayed, and a rerun with `--force` found no worktree.
+
 Each run writes a log to
 `LfrRepos/logs/<worktree>/<worktree>_worktree-remove_<YYYYmmdd-HHMMSS>.log`, with
 the command, the output, the exit code, and the head of each deleted branch. To
