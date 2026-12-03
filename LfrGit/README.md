@@ -227,3 +227,33 @@ Every command accepts `-h`/`--help` and prints this module's usage.
 
 `lfrGitClean` and `lfrGitCleanDry` accept extra `git clean` arguments, e.g.
 `lfrGitClean modules/apps/some-app`.
+
+## The ref change log
+
+`ref-changes-hook.sh` is a Git `reference-transaction` hook. It writes one line
+to `LfrGit/logs/ref-changes.log` for each branch or tag change that can lose
+commits. Git runs it for each tool and for each command that you type.
+
+| Action | Example |
+| --- | --- |
+| `delete` | `git branch -D`, `git tag -d`, `lfrWorktreeRemove` |
+| `rename` | `git branch -m` (the old name) |
+| `move` | a change that is not a fast-forward: `reset --hard`, `commit --amend`, `rebase`, `branch -f` |
+| `push-delete` | `git push --delete` (the remote-tracking ref) |
+
+A line has tab-separated fields: the time, the action, the repo, the ref, the
+old commit, the new commit, and the git command. To get a deleted branch back,
+run `git branch <name> <old commit>`. Git keeps the commits until `git gc`
+prunes them, about 2 weeks after the delete. The log is not deleted after 30
+days.
+
+The hook does not log a commit, a fast-forward, `fetch`, `clone`, `gc`, or
+`pack-refs`. `git stash drop` and `git stash clear` run no transaction, so the
+hook cannot see them.
+
+Install it in each clone. The worktrees of a clone use the hook of the clone.
+
+```bash
+ln -s /media/georgelpop/Data/liferay/repos/lfrTools/LfrGit/ref-changes-hook.sh \
+	<clone>/.git/hooks/reference-transaction
+```
