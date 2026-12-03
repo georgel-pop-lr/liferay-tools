@@ -79,7 +79,8 @@ _lfrGitHelp() {
 		                       lives. It does the same for each other repo of
 		                       LFR_GIT_UPDATE_REPOS (for example the
 		                       liferay-portal-ee checkout, with the mirrors of
-		                       LFR_GIT_MASTER_MIRRORS_EE); with -r also rebase the current branch onto
+		                       LFR_GIT_MASTER_MIRRORS_EE, default master from
+		                       upstream-ee); with -r also rebase the current branch onto
 		                       <target> (default upstream/master), -a rebases
 		                       the branch of every worktree instead (skipping
 		                       mirrors, detached, dirty or busy worktrees and
@@ -286,14 +287,17 @@ _lfrGitIsEE() {
 }
 
 # The mirrors to maintain, as "branch:remote" pairs one per line. In a
-# liferay-portal-ee checkout: whatever LFR_GIT_MASTER_MIRRORS_EE holds, else just
-# the upstream master mirror, since the masterBrian of LFR_GIT_MASTER_MIRRORS
-# tracks a liferay-portal remote. In the other repos: whatever
-# LFR_GIT_MASTER_MIRRORS holds, else just the upstream master mirror.
+# liferay-portal-ee checkout: whatever LFR_GIT_MASTER_MIRRORS_EE holds, else
+# master from upstream-ee (from upstream if it has no upstream-ee), since the
+# masterBrian of LFR_GIT_MASTER_MIRRORS tracks a liferay-portal remote. In the
+# other repos: whatever LFR_GIT_MASTER_MIRRORS holds, else just the upstream
+# master mirror.
 _lfrGitMirrors() {
 	if _lfrGitIsEE; then
 		if [ "${LFR_GIT_MASTER_MIRRORS_EE+x}" = x ] && [ "${#LFR_GIT_MASTER_MIRRORS_EE[@]}" -gt 0 ]; then
 			printf '%s\n' "${LFR_GIT_MASTER_MIRRORS_EE[@]}"
+		elif git remote get-url upstream-ee >/dev/null 2>&1; then
+			printf '%s\n' "master:upstream-ee"
 		else
 			printf '%s\n' "master:upstream"
 		fi

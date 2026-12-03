@@ -44,7 +44,10 @@ than the configured `LFR_GIT_FORK_ORG`, e.g. `lfrGitSync my-other-org`.
 `lfrGitUpdateMaster` keeps your master mirrors current in one run. The mirrors
 are the `branch:remote` pairs in `LFR_GIT_MASTER_MIRRORS` (default
 `("master:upstream")`), so `("master:upstream" "masterBrian:brian")` maintains
-both `master` and `masterBrian`.
+both `master` and `masterBrian`. A `liferay-portal-ee` checkout uses
+`LFR_GIT_MASTER_MIRRORS_EE` (default `("master:upstream-ee")`, or
+`("master:upstream")` if it has no `upstream-ee`), so each clone updates master
+from its own repo.
 
 1. For each configured `branch:remote` pair (e.g. `master:upstream`,
    `masterBrian:brian`): fetch `<remote>/master` (no tags), push it to the

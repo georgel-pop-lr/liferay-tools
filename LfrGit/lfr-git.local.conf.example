@@ -17,8 +17,8 @@ LFR_GIT_UPSTREAM_REMOTE="upstream"
 LFR_GIT_MASTER_MIRRORS=("master:upstream" "masterBrian:brian")
 
 # The master mirror branches of a liferay-portal-ee checkout. Defaults to
-# ("master:upstream").
-LFR_GIT_MASTER_MIRRORS_EE=("master:upstream")
+# ("master:upstream-ee"), or ("master:upstream") if it has no upstream-ee.
+LFR_GIT_MASTER_MIRRORS_EE=("master:upstream-ee")
 
 # The other repos that lfrGitUpdateMaster also updates, from any repo where you
 # run it. Each repo uses its own mirrors and syncs its own fork.
