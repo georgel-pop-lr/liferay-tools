@@ -74,7 +74,8 @@ _lfrRepoDisplayName() {
 }
 
 # Emit "<path>\t<name>  (<root>)" for every git repo under the configured roots,
-# with LFR_REPO_PRIORITY prefixes sorted first (stable within each rank).
+# in the order of LFR_REPO_ROOTS, with LFR_REPO_PRIORITY prefixes sorted first in
+# each root (stable within each rank).
 #
 # With --branch the label is the checked-out branch (or the short sha when HEAD
 # is detached) followed by the repo's full path, which already ends in its name:
@@ -84,10 +85,11 @@ _lfrRepoDisplayName() {
 # two are coloured apart. It costs a git call per repo, so callers that only need
 # the names (the tab completion, the bundle-to-repo map) leave it off.
 _lfrRepoEntries() {
-	local root dir name rank i seq=0 branch label branches=0 path
+	local root dir name rank i seq=0 branch label branches=0 path rootRank=-1
 	[ "${1-}" = --branch ] && branches=1
 	{
 		for root in "${LFR_REPO_ROOTS[@]}"; do
+			rootRank=$((rootRank + 1))
 			[ -d "${root}" ] || continue
 			for dir in "${root}"/*/; do
 				# A nested worktree is a home folder with its checkout in portal/,
@@ -113,11 +115,11 @@ _lfrRepoEntries() {
 						git -C "${path}" rev-parse --short HEAD 2>/dev/null)"
 					label="${branch:-?}"$'\t'"${path}"
 				fi
-				printf '%d\t%d\t%s\t%s\n' "${rank}" "${seq}" "${path}" "${label}"
+				printf '%d\t%d\t%d\t%s\t%s\n' "${rootRank}" "${rank}" "${seq}" "${path}" "${label}"
 				seq=$((seq + 1))
 			done
 		done
-	} | sort -t$'\t' -k1,1n -k2,2n | cut -f3- | {
+	} | sort -t$'\t' -k1,1n -k2,2n -k3,3n | cut -f4- | {
 		if [ "${branches}" = 1 ]; then
 			while IFS=$'\t' read -r path branch dir; do
 				printf '%s\t%s\t\t%s\n' "${path}" "${branch}" "$(_lfrPickPath "${LFR_PICK_COLOR_PATH}" "${dir}")"

@@ -8,20 +8,22 @@ if [ -z "${LFR_BUNDLES_DIRS+x}" ]; then
 	LFR_BUNDLES_DIRS=("${HOME}/liferay/bundles" "/media/${USER}/Data/liferay/bundles")
 fi
 
-# Name prefixes floated to the top of the bundle picker, in order. Override in
+# Name prefixes sorted first in each root of the bundle picker, in order. Override in
 # repos.local.conf. Mirrors LFR_REPO_PRIORITY for repos.
 [ -z "${LFR_BUNDLES_PRIORITY+x}" ] && LFR_BUNDLES_PRIORITY=("liferay-bundle-master" "liferay-bundle")
 
 # Emit "<path>\t<name>  (<root>)" for every launchable Tomcat bundle under the
 # roots (a Tomcat dir directly or under liferay-dxp/, matching start-liferay.sh,
 # or the bundles/ folder of a nested worktree, named after its home folder),
-# with LFR_BUNDLES_PRIORITY prefixes sorted first (stable within each rank).
+# in the order of LFR_BUNDLES_DIRS, with LFR_BUNDLES_PRIORITY prefixes sorted first
+# in each root (stable within each rank).
 # Empty shells (a bare .liferay-home, no server) and non-Tomcat (Wildfly/JBoss)
 # bundles are skipped, since lfrBundles only launches Tomcat.
 _lfrBundleEntries() {
-	local root d name rank i seq=0 path
+	local root d name rank i seq=0 path rootRank=-1
 	{
 		for root in "${LFR_BUNDLES_DIRS[@]}"; do
+			rootRank=$((rootRank + 1))
 			[ -d "${root}" ] || continue
 			for d in "${root}"/*/; do
 				[ -d "${d}" ] || continue
@@ -40,12 +42,12 @@ _lfrBundleEntries() {
 							break
 						fi
 					done
-					printf '%d\t%d\t%s\t%s  (%s)\n' "${rank}" "${seq}" "${path}" "${name}" "${root}"
+					printf '%d\t%d\t%d\t%s\t%s  (%s)\n' "${rootRank}" "${rank}" "${seq}" "${path}" "${name}" "${root}"
 					seq=$((seq + 1))
 				fi
 			done
 		done
-	} | sort -t$'\t' -k1,1n -k2,2n | cut -f3-
+	} | sort -t$'\t' -k1,1n -k2,2n -k3,3n | cut -f4-
 }
 
 # The name a message shows for the bundle at $1: its folder name, or for the bundles/

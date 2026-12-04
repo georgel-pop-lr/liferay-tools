@@ -2,12 +2,12 @@
 # repos.local.conf is gitignored, so your machine-specific paths stay local.
 # Shared by lfrRepos, lfrWorktree, lfrCache, lfrShare, lfrBundles, and lfrCodeView.
 
-# Roots searched for git repos, in order.
+# Roots searched for git repos, in order. The picker lists the roots in this order.
 LFR_REPO_ROOTS=(
 	"${HOME}/liferay/repos"
 )
 
-# Repo-name prefixes floated to the top of the picker, in order. A prefix
+# Repo-name prefixes sorted first in each root of the picker, in order. A prefix
 # matches every repo whose name starts with it, so "liferay-portal" pulls up
 # liferay-portal, liferay-portal-ee, liferay-portal-7.4.x, and so on.
 LFR_REPO_PRIORITY=("liferay-portal")
@@ -39,8 +39,8 @@ LFR_BUNDLES_DIRS=(
 	"/media/${USER}/Data/liferay/bundles"
 )
 
-# Bundle-name prefixes floated to the top of the bundle picker, in order (same
-# matching as LFR_REPO_PRIORITY). Defaults float the master bundle first.
+# Bundle-name prefixes sorted first in each root of the bundle picker, in order (same
+# matching as LFR_REPO_PRIORITY). Defaults put the master bundle first in its root.
 LFR_BUNDLES_PRIORITY=("liferay-bundle-master" "liferay-bundle")
 
 # Wipe the terminal (screen and scrollback) when a tool takes it over for a long

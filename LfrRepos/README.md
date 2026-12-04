@@ -42,7 +42,7 @@ bundle, so LfrBuild must be loaded too (the aggregator loads everything).
    ```
 
    Set `LFR_REPO_ROOTS` (the directories scanned, in listing order),
-   `LFR_REPO_PRIORITY` (name prefixes floated to the top of the picker), and the
+   `LFR_REPO_PRIORITY` (name prefixes sorted first in each root of the picker), and the
    `LFR_WORKTREE_*` defaults. The file is gitignored, so your paths stay local.
    When it is missing, the scripts fall back to built-in defaults.
 
@@ -84,8 +84,8 @@ lfrRepos portal          # filter to repos matching "portal"
 lfrRepos -l              # just list, stay put
 ```
 
-Repos whose names match a `LFR_REPO_PRIORITY` prefix float to the top of every
-listing.
+Every listing follows the order of `LFR_REPO_ROOTS`. In each root, the repos
+whose names match a `LFR_REPO_PRIORITY` prefix come first.
 
 ### `lfrWorktree`: create a worktree
 
@@ -604,7 +604,7 @@ honor an environment override when the config does not set them, except
 | Variable | Default | Override via env? | Purpose |
 |---|---|---|---|
 | `LFR_REPO_ROOTS` | `$HOME/liferay/repos` | no | Directories scanned for repos, in listing order. |
-| `LFR_REPO_PRIORITY` | `liferay-portal` | no | Name prefixes floated to the top of the picker, in order. |
+| `LFR_REPO_PRIORITY` | `liferay-portal` | no | Name prefixes sorted first in each root of the picker, in order. |
 | `LFR_WORKTREE_ROOT` | `$HOME/liferay/repos` | yes | Where new worktrees are created. |
 | `LFR_WORKTREE_BASE` | `upstream/master` | yes | Default base ref for new branches. |
 | `LFR_WORKTREE_SOURCES` | empty (no copy) | no (an array) | The clean source clones whose stamped build `lfrWorktree` and `lfrWorktreeCopyBundle` copy. |

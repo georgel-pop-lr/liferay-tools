@@ -255,8 +255,8 @@ and `-dbd` (`--db-docker <container>`). Do not forward `--pick`/`-p`: it opens t
 launcher's own second picker, whose choice replaces the bundle you just
 toggled. Stopping sends `SIGTERM` for a clean JVM shutdown, waits up to 10s,
 then `SIGKILL`s anything still alive. The picker lists the launchable Tomcat
-bundles under `LFR_BUNDLES_DIRS` (needs `LfrCommon` loaded, with
-`LFR_BUNDLES_PRIORITY` names floated to the top); give a path to toggle a
+bundles under `LFR_BUNDLES_DIRS`, in the order of the roots (needs `LfrCommon`
+loaded, with `LFR_BUNDLES_PRIORITY` names first in each root); give a path to toggle a
 bundle outside those roots. `status`/`ls`, `stop-all`/`stopall`, and
 `help`/`-h`/`--help` are synonyms. `lfrRunBundle` / `lfrrb` remain as
 back-compat aliases (they now toggle, like `lfrBundles`).

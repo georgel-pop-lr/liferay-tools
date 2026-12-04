@@ -39,8 +39,8 @@ prints usage.
 Bundles are discovered/resolved under `LFR_BUNDLES_DIRS` (default
 `~/liferay/bundles` and `/media/$USER/Data/liferay/bundles`; override in
 `LfrCommon/repos.local.conf`). The picker lists only launchable Tomcat bundles
-(empty shells and Wildfly/JBoss are skipped), with `LFR_BUNDLES_PRIORITY` names
-floated to the top.
+(empty shells and Wildfly/JBoss are skipped), in the order of the roots, with
+`LFR_BUNDLES_PRIORITY` names first in each root.
 
 ## How it writes
 
