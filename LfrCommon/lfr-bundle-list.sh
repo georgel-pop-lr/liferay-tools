@@ -1,8 +1,10 @@
 # lfr-bundle-list.sh - shared bundle discovery for the Liferay tools.
 #
 # Loaded via the root lfrTools.sh. Owns LFR_BUNDLES_DIRS, _lfrBundleEntries and
-# _lfrBundleRepoBranches, reused by lfrShare (its bundle picker) and lfrBundles
-# (the run/stop toggle). Export LFR_BUNDLES_DIRS to override the search roots.
+# _lfrBundleRepoBranches, reused by lfrShare (its bundle picker), lfrBundles (the
+# run/stop toggle), and the start-liferay.sh picker. Export LFR_BUNDLES_DIRS to
+# override the search roots. _lfrBundleEntries calls _lfrPrefixRank and
+# _lfrRankSort of lfr-repo-list.sh, so load both files.
 
 if [ -z "${LFR_BUNDLES_DIRS+x}" ]; then
 	LFR_BUNDLES_DIRS=("${HOME}/liferay/bundles" "/media/${USER}/Data/liferay/bundles")
@@ -20,7 +22,7 @@ fi
 # Empty shells (a bare .liferay-home, no server) and non-Tomcat (Wildfly/JBoss)
 # bundles are skipped, since lfrBundles only launches Tomcat.
 _lfrBundleEntries() {
-	local root d name rank i seq=0 path rootRank=-1
+	local root d name rank seq=0 path rootRank=-1
 	{
 		for root in "${LFR_BUNDLES_DIRS[@]}"; do
 			rootRank=$((rootRank + 1))
@@ -35,19 +37,13 @@ _lfrBundleEntries() {
 				fi
 				if [ -n "${path}" ]; then
 					name="$(basename "${d}")"
-					rank=9999
-					for i in "${!LFR_BUNDLES_PRIORITY[@]}"; do
-						if [ "${name#"${LFR_BUNDLES_PRIORITY[$i]}"}" != "${name}" ]; then
-							rank="${i}"
-							break
-						fi
-					done
+					rank="$(_lfrPrefixRank "${name}" "${LFR_BUNDLES_PRIORITY[@]}")"
 					printf '%d\t%d\t%d\t%s\t%s  (%s)\n' "${rootRank}" "${rank}" "${seq}" "${path}" "${name}" "${root}"
 					seq=$((seq + 1))
 				fi
 			done
 		done
-	} | sort -t$'\t' -k1,1n -k2,2n -k3,3n | cut -f4-
+	} | _lfrRankSort
 }
 
 # The name a message shows for the bundle at $1: its folder name, or for the bundles/

@@ -58,7 +58,7 @@ back to built-in defaults and prints a hint.
 
 | Key | Purpose |
 |---|---|
-| `BUNDLES_DIRS` | Array of directories that hold your Liferay bundles. `start-liferay.sh`'s own picker scans all of them; missing directories are silently skipped. Note: the `lfrBundles` picker uses a separate list, `LFR_BUNDLES_DIRS` from `LfrCommon` (override it in `LfrCommon/repos.local.conf`), so keep the two in sync if you change either. |
+| `BUNDLES_DIRS` | Array of directories that hold your Liferay bundles. The picker uses the `lfrBundles` list, `LFR_BUNDLES_DIRS` from `LfrCommon` (set it in `LfrCommon/repos.local.conf`), and adds each `BUNDLES_DIRS` entry that is not in it, at the end. Missing directories are silently skipped. `BUNDLE_DEFAULT` uses the first entry. |
 | `JDK_8` / `JDK_11` / `JDK_17` | JDK roots by major version. The launcher picks one from the bundle name (see [JDK selection](#jdk-selection-older-bundles-need-older-jdks)); leave a version empty if you never run that family. |
 | `JDK_21` | JDK root usable via `--jdk`/`JAVA_HOME` only; the name-based detection never selects it. |
 | `JPDA_SUSPEND` | Set to `y` to make `--debug` wait for the debugger before starting (same as `--suspend`). |
@@ -82,10 +82,10 @@ JDK_21="$HOME/liferay/tools/jvm/msopenjdk-21-amd64"
 
 ### Pick a bundle interactively (default)
 
-With no bundle path, the launcher opens an interactive picker over every
-Liferay-looking bundle across the directories configured in `BUNDLES_DIRS`. It
-shows each bundle's parent directory, so bundles that share a name across
-locations stay distinguishable:
+With no bundle path, the launcher opens the `lfrBundles` picker of `LfrCommon`:
+the same bundles, in the same order, under `LFR_BUNDLES_DIRS` and then
+`BUNDLES_DIRS`. It shows each bundle's full path, so bundles that share a name
+across locations stay distinguishable:
 
 ```bash
 ./start-liferay.sh           # picker

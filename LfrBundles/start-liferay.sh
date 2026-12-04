@@ -25,8 +25,9 @@
 # conf) makes the JVM wait for the debugger before starting; the default is to
 # start without waiting.
 #
-# The picker lists every Liferay-looking bundle under BUNDLES_DIRS and lets you
-# select one interactively (fzf when available, numbered menu otherwise). It
+# The picker is the lfrBundles picker of LfrCommon: the same bundles, in the same
+# order, under LFR_BUNDLES_DIRS and then BUNDLES_DIRS (fzf when available,
+# numbered menu otherwise). It
 # runs whenever no bundle path is given on the command line; --pick forces it.
 #
 # CLEAN mode (--clean / -c) wipes the resolved bundle's runtime state before
@@ -111,19 +112,6 @@ else
 fi
 
 BUNDLE_DEFAULT="${BUNDLE_DEFAULT:-${BUNDLES_DIRS[0]}/liferay-bundle-master}"
-
-# The roots of the lfrBundles picker (LFR_BUNDLES_DIRS in LfrCommon/repos.local.conf)
-# hold the nested worktrees and the source clones, so the picker scans them too. The
-# file is read in a subshell, so that only this one array comes from it.
-REPOS_CONF_FILE="$SCRIPT_DIR/../LfrCommon/repos.local.conf"
-if [ -f "$REPOS_CONF_FILE" ]; then
-	while IFS= read -r root; do
-		case " ${BUNDLES_DIRS[*]} " in
-		*" $root "*) ;;
-		*) [ -n "$root" ] && BUNDLES_DIRS+=("$root") ;;
-		esac
-	done < <(bash -c '. "$1" >/dev/null 2>&1; printf "%s\n" "${LFR_BUNDLES_DIRS[@]}"' _ "$REPOS_CONF_FILE")
-fi
 
 DEBUG=0
 JPDA_SUSPEND="${JPDA_SUSPEND:-n}"
@@ -244,108 +232,33 @@ if [ -z "$BUNDLE" ]; then
 	PICK=1
 fi
 
-# Picker: list bundles under every BUNDLES_DIRS entry and prompt for a
-# selection. Missing directories are silently skipped so this still works on
-# machines where only a subset of the configured locations exists.
+# Picker: the lfrBundles list and picker from LfrCommon, so every bundle picker
+# shows the same bundles in the same order. The roots are LFR_BUNDLES_DIRS
+# (LfrCommon/repos.local.conf), then each BUNDLES_DIRS entry that it does not
+# have. A subshell, so the helpers and their settings stay out of this script.
 if [ "$PICK" = "1" ]; then
-	bundles=()
-	scanned=()
-
-	for dir in "${BUNDLES_DIRS[@]}"; do
-		if [ ! -d "$dir" ]; then
-			continue
+	BUNDLE="$(
+		set +eu
+		. "$SCRIPT_DIR/../LfrCommon/lfr-repo-list.sh"
+		. "$SCRIPT_DIR/../LfrCommon/lfr-bundle-list.sh"
+		for dir in "${BUNDLES_DIRS[@]}"; do
+			case " ${LFR_BUNDLES_DIRS[*]} " in
+			*" $dir "*) ;;
+			*) LFR_BUNDLES_DIRS+=("$dir") ;;
+			esac
+		done
+		entries="$(_lfrBundleEntries)"
+		if [ -z "$entries" ]; then
+			echo "No Liferay bundles found under:" >&2
+			printf "  %s\n" "${LFR_BUNDLES_DIRS[@]}" >&2
+			exit 1
 		fi
-
-		scanned+=("$dir")
-
-		for entry in "$dir"/*/; do
-			entry="${entry%/}"
-			# Accept any directory that has a tomcat folder we can find. A nested
-			# worktree is a home folder with its bundle in bundles/.
-			for c in "$entry/tomcat" $entry/tomcat-* "$entry/liferay-dxp/tomcat" $entry/liferay-dxp/tomcat-*; do
-				if [ -d "$c" ]; then
-					bundles+=("$entry")
-					continue 2
-				fi
-			done
-			for c in $entry/bundles/tomcat-*; do
-				if [ -d "$c" ]; then
-					bundles+=("$entry/bundles")
-					break
-				fi
-			done
-		done
-	done
-
-	if [ "${#scanned[@]}" -eq 0 ]; then
-		echo "None of the configured bundles directories exist:" >&2
-		printf "  %s\n" "${BUNDLES_DIRS[@]}" >&2
-		exit 1
-	fi
-
-	if [ "${#bundles[@]}" -eq 0 ]; then
-		echo "No Liferay bundles found under:" >&2
-		printf "  %s\n" "${scanned[@]}" >&2
-		exit 1
-	fi
-
-	# fzf when available (shows each bundle's full path so duplicate names across
-	# locations stay distinguishable); numbered menu otherwise. The preview
-	# strip is the tooltip _lfrPick gives with LFR_PICK_TOOLTIP=1: the whole label,
-	# only when it is too wide for the list. The path is coloured the way the lfrTools
-	# pickers colour one: the first folder (the disk) in light grey, the other parent
-	# folders in grey, the bundle's own folder in light yellow. The strip is as tall as
-	# the longest path needs, counted the way _lfrPick counts it.
-	if command -v fzf >/dev/null 2>&1; then
-		tooltipWidth=$(($(tput cols </dev/tty 2>/dev/null || echo 80) - 4))
-		tooltipRows=3
-		for entry in "${bundles[@]}"; do
-			if [ "${#entry}" -gt "$tooltipWidth" ] &&
-				[ "$((2 + (${#entry} - tooltipWidth - 1) / (tooltipWidth - 2)))" -gt "$tooltipRows" ]; then
-				tooltipRows=$((2 + (${#entry} - tooltipWidth - 1) / (tooltipWidth - 2)))
-			fi
-		done
-		choice="$(
-			for entry in "${bundles[@]}"; do
-				# The bundles/ folder of a nested worktree shows as its worktree folder.
-				label="${entry%/bundles}"
-				rest="${label#/*/}"
-				printf '%s\t\033[38;5;250m%s\033[38;5;245m/%s/\033[38;5;229m%s\033[0m\n' \
-					"$entry" "${label%/"$rest"}" "${rest%/*}" "${label##*/}"
-			done | fzf \
-				--ansi \
-				--delimiter=$'\t' \
-				--exact \
-				--height=40% \
-				--min-height="$((tooltipRows + 8))" \
-				--preview="label={2..}; [ \${#label} -gt \$((FZF_PREVIEW_COLUMNS - 2)) ] && rest=\"\${label#/*/}\" && printf '\\033[38;5;250m%s\\033[38;5;245m/%s/\\033[38;5;229m%s\\033[0m\n' \"\${label%/\"\$rest\"}\" \"\${rest%/*}\" \"\${label##*/}\"" \
-				--preview-window="down,$tooltipRows,wrap,border-top" \
-				--prompt='bundle> ' \
-				--reverse \
-				--select-1 \
-				--with-nth=2..
-		)"
-		[ -z "$choice" ] && exit 1
-		BUNDLE="${choice%%$'\t'*}"
-	else
-		echo "Available bundles (from ${#scanned[@]} location(s)):"
-		for dir in "${scanned[@]}"; do
-			echo "  $dir"
-		done
-		echo
-
-		PS3=$'\nPick a bundle (number, or Ctrl+C to abort): '
-
-		select choice in "${bundles[@]}"; do
-			if [ -n "$choice" ]; then
-				BUNDLE="$choice"
-				break
-			fi
-			echo "Invalid selection - try again." >&2
-		done
-
-		echo
-	fi
+		# The label is the bundle's path. The bundles/ folder of a nested worktree
+		# shows as its worktree folder.
+		while IFS=$'\t' read -r path _; do
+			printf '%s\t%s\n' "$path" "$(_lfrPickPath "$LFR_PICK_COLOR_PATH" "${path%/bundles}")"
+		done <<<"$entries" | LFR_PICK_TOOLTIP=1 _lfrPick 'bundle> '
+	)" || exit 1
 fi
 
 BUNDLE="${BUNDLE:-$BUNDLE_DEFAULT}"

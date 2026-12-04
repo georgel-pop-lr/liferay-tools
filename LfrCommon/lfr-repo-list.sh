@@ -73,6 +73,28 @@ _lfrRepoDisplayName() {
 	printf '%s\n' "${path##*/}"
 }
 
+# Echo the index of the first prefix in $2.. that the name $1 starts with, or 9999
+# when none does. The repo and bundle lists sort on it, in each root.
+_lfrPrefixRank() {
+	local name="${1}" prefix i=0
+	shift
+	for prefix in "$@"; do
+		if [ "${name#"${prefix}"}" != "${name}" ]; then
+			printf '%d\n' "${i}"
+			return
+		fi
+		i=$((i + 1))
+	done
+	printf '9999\n'
+}
+
+# Sort "<root rank>\t<prefix rank>\t<seq>\t<rest>" lines by the three numbers and
+# drop them, so a list follows the order of its roots, with the priority names
+# first in each root and the scan order kept within each rank.
+_lfrRankSort() {
+	sort -t$'\t' -k1,1n -k2,2n -k3,3n | cut -f4-
+}
+
 # Emit "<path>\t<name>  (<root>)" for every git repo under the configured roots,
 # in the order of LFR_REPO_ROOTS, with LFR_REPO_PRIORITY prefixes sorted first in
 # each root (stable within each rank).
@@ -85,7 +107,7 @@ _lfrRepoDisplayName() {
 # two are coloured apart. It costs a git call per repo, so callers that only need
 # the names (the tab completion, the bundle-to-repo map) leave it off.
 _lfrRepoEntries() {
-	local root dir name rank i seq=0 branch label branches=0 path rootRank=-1
+	local root dir name rank seq=0 branch label branches=0 path rootRank=-1
 	[ "${1-}" = --branch ] && branches=1
 	{
 		for root in "${LFR_REPO_ROOTS[@]}"; do
@@ -102,13 +124,7 @@ _lfrRepoEntries() {
 					continue
 				fi
 				name="$(basename "${dir}")"
-				rank=9999
-				for i in "${!LFR_REPO_PRIORITY[@]}"; do
-					if [ "${name#"${LFR_REPO_PRIORITY[$i]}"}" != "${name}" ]; then
-						rank="${i}"
-						break
-					fi
-				done
+				rank="$(_lfrPrefixRank "${name}" "${LFR_REPO_PRIORITY[@]}")"
 				label="${name}  (${root})"
 				if [ "${branches}" = 1 ]; then
 					branch="$(git -C "${path}" symbolic-ref --short -q HEAD ||
@@ -119,7 +135,7 @@ _lfrRepoEntries() {
 				seq=$((seq + 1))
 			done
 		done
-	} | sort -t$'\t' -k1,1n -k2,2n -k3,3n | cut -f4- | {
+	} | _lfrRankSort | {
 		if [ "${branches}" = 1 ]; then
 			while IFS=$'\t' read -r path branch dir; do
 				printf '%s\t%s\t\t%s\n' "${path}" "${branch}" "$(_lfrPickPath "${LFR_PICK_COLOR_PATH}" "${dir}")"

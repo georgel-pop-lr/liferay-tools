@@ -5,7 +5,8 @@
 # works. start-liferay.conf is gitignored - your local paths stay out of the
 # repository.
 
-# Directories that contain Liferay bundles. --pick scans all of them; missing
+# Directories that contain Liferay bundles. The picker scans LFR_BUNDLES_DIRS of
+# LfrCommon/repos.local.conf, then each entry here that it does not have; missing
 # directories are silently skipped.
 BUNDLES_DIRS=(
 	"$HOME/liferay/bundles"
