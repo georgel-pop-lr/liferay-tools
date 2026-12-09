@@ -234,7 +234,18 @@ parent is the only place the rest of them exist. A bundle started outside
 lfrBundles stop-all       # stop every running bundle (asks to confirm)
 lfrBundles cd [<name>]    # cd to a bundle's Liferay home; never starts or stops anything
 lfrBundles upgrade [<name>] [args]   # run a stopped bundle's database upgrade tool
+lfrBundles wait <name> [--timeout S] [--quiet S] [--broken S]   # wait until a starting bundle is ready
 ```
+
+`lfrBundles wait` prints one line for each gate: the JVM runs, HTTP 200 on the
+port of the bundle, the Arquillian connector listens (with `-t`), and the
+liferay log is quiet for `--quiet` seconds (default 20). It exits 0 with `READY`.
+It exits 1 with `FAILED` on a timeout (default 1800 s), when the JVM exits, or
+when the bundle is broken. Broken means that HTTP answers 5xx for `--broken`
+seconds (default 120) and the log has an `ERROR` on an `http-nio` thread. A
+slow boot does not answer 5xx with request errors, so the wait does not stay
+silent on a broken bundle until the timeout. While HTTP is not 200, it prints a
+`still waiting` line with the HTTP code every 5 minutes. Run it in a Monitor.
 
 `lfrBundles cd` jumps into the bundle to edit `portal-ext.properties`, read
 logs, or run a tool by hand. It lands in the Liferay home: the bundle

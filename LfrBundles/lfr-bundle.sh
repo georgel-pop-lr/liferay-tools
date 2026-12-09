@@ -349,10 +349,11 @@ _lfrBundleUpgrade() {
 # and liferay.log never gets that line. Exit 0 when ready, 1 on a timeout (--timeout
 # seconds, default 1800), when the JVM exits, or when the bundle is not known.
 _lfrBundleWait() {
-	local name="" timeout=1800 quiet=20
+	local name="" timeout=1800 quiet=20 broken=120
 
 	while [ "$#" -gt 0 ]; do
 		case "${1}" in
+		--broken) broken="${2:?}"; shift 2 ;;
 		--timeout) timeout="${2:?}"; shift 2 ;;
 		--quiet) quiet="${2:?}"; shift 2 ;;
 		*) name="${1}"; shift ;;
@@ -369,7 +370,9 @@ _lfrBundleWait() {
 	home="$(_lfrBundleHome "${path}")"
 
 	local start pid="" port="" connector="" test_run="" http_ok="" log age now
+	local code="" error="" error_since="" reported
 	start="$(date +%s)"
+	reported="${start}"
 
 	while :; do
 		now="$(date +%s)"
@@ -417,7 +420,28 @@ _lfrBundleWait() {
 		fi
 
 		if [ -z "${http_ok}" ]; then
-			if [ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' "http://localhost:${port}/" 2>/dev/null)" != 200 ]; then
+			code="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "http://localhost:${port}/" 2>/dev/null)"
+
+			if [ "${code}" != 200 ]; then
+				if [ "${code}" -ge 500 ] 2>/dev/null; then
+					[ -z "${error_since}" ] && error_since="${now}"
+
+					log="$(ls -t "${home}"/logs/liferay.*.log 2>/dev/null | head -1)"
+					error="$(command grep -m 1 -E '^[0-9-]+ [0-9:.]+ ERROR +\[http-nio' "${log}" 2>/dev/null)"
+
+					if [ -n "${error}" ] && [ $((now - error_since)) -ge "${broken}" ]; then
+						echo "lfrBundles wait: FAILED, HTTP ${code} on port ${port} for $((now - error_since)) s, first request ERROR: ${error:0:300}"
+						return 1
+					fi
+				else
+					error_since=""
+				fi
+
+				if [ $((now - reported)) -ge 300 ]; then
+					reported="${now}"
+					echo "lfrBundles wait: still waiting, HTTP ${code:-000} on port ${port} after $((now - start)) s"
+				fi
+
 				sleep 10
 				continue
 			fi
@@ -496,14 +520,19 @@ lfrBundles() {
 			                                starts or stops anything
 			  lfrBundles upgrade [<bundle>] run a stopped bundle's database upgrade
 			                                tool (extra args go to db_upgrade_client.sh)
-			  lfrBundles wait <bundle> [--timeout S] [--quiet S]
+			  lfrBundles wait <bundle> [--timeout S] [--quiet S] [--broken S]
 			                                wait until a starting bundle is ready: its
 			                                JVM runs, HTTP 200 on its own port, the
 			                                Arquillian connector listens (with -t), and
 			                                its liferay log is quiet for S s (default
-			                                20). One line per gate; exit 0 when ready,
-			                                1 on a timeout (default 1800 s) or when the
-			                                JVM exits. Run it in a Monitor.
+			                                20). One line per gate, and a "still
+			                                waiting" line with the HTTP code every
+			                                5 min; exit 0 when ready, 1 on a timeout
+			                                (default 1800 s), when the JVM exits, or
+			                                when HTTP answers 5xx for --broken S
+			                                (default 120) while the log has an ERROR
+			                                on an http-nio thread (a broken bundle,
+			                                not a slow boot). Run it in a Monitor.
 
 			Toggle means a stopped bundle is started and a running one is stopped.
 			Press Esc to cancel the picker.
