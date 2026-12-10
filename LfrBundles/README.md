@@ -208,6 +208,8 @@ started with `catalina.sh run` (so it carries `-Dcatalina.base=`); that is how
 the tool finds running bundles and shows each one's PID, full bundle path (so
 same-named bundles across roots stay distinguishable), and the TCP ports it is
 listening on (read from `ss`, so auto-picked ports show their real value).
+`start-liferay.sh` also refuses a bundle that already runs, before it writes any
+file, so a direct call of the launcher cannot start a second copy either.
 
 ```bash
 lfrBundles                # picker over every known bundle with its state; selecting one toggles it. Esc cancels

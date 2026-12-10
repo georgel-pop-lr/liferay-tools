@@ -3,6 +3,7 @@
 # Starts a Liferay bundle, picking free ports if the defaults are taken.
 # Modifies tomcat/conf/server.xml in place (with backup) so the bundle's
 # stored config matches the running ports - useful for parallel bundles.
+# Refuses a bundle that already runs, before it writes any file.
 #
 # Usage:
 #   start-liferay.sh                              # opens the bundle picker (fzf)
@@ -307,6 +308,26 @@ else
 	done
 	echo
 fi
+
+# Refuse a bundle that already runs. A second launch rewrites server.xml,
+# portal-ext.properties, and the Elasticsearch and Glowroot configs under the
+# live JVM, then boots a second JVM on the same database. Set on 2026-12-10,
+# after a second launch on a running bundle did exactly that.
+_bundle_real="$(realpath -- "$BUNDLE" 2>/dev/null || printf '%s' "$BUNDLE")"
+for _pid in $(pgrep -f -- '-Dcatalina.base=' 2>/dev/null); do
+	_base="$(tr '\0' '\n' <"/proc/$_pid/cmdline" 2>/dev/null |
+		sed -n 's/^-Dcatalina\.base=//p' | head -1)"
+	[ -n "$_base" ] || continue
+	_base="$(realpath -- "$_base" 2>/dev/null || printf '%s' "$_base")"
+	case "$_base/" in
+	"$_bundle_real"/*)
+		echo "This bundle already runs (PID $_pid): $BUNDLE" >&2
+		echo "Nothing was changed. Stop it first (lfrBundles <path> toggles), or use it as it is." >&2
+		exit 1
+		;;
+	esac
+done
+unset _bundle_real _pid _base
 
 # When a bundle carries more than one tomcat (an upgrade often leaves the old
 # version beside the new one), offer to delete the version(s) you did not pick,
