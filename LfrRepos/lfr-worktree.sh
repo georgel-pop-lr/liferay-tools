@@ -2517,7 +2517,7 @@ lfrWorktreePull() {
 	local clone="" source
 
 	for source in "${LFR_WORKTREE_SOURCES[@]}"; do
-		if [ "$(basename "${source}")" = "${repo#*/}" ]; then
+		if [ "$(_lfrRepoDisplayName "${source}")" = "${repo#*/}" ]; then
 			clone="${source}"
 			break
 		fi
