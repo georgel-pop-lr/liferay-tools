@@ -30,12 +30,14 @@ LFR_WORKTREE_MARKER=".lfr-worktree"
 
 # Echo the checkout directory of the worktree <name> (a branch, or the suffix a
 # rename made from one) under [root], default LFR_WORKTREE_ROOT. The one place
-# that builds this path, so the layout can change in one spot.
+# that builds this path, so the layout can change in one spot. A slash in the
+# name becomes a dash, as in the database name, so that a branch such as
+# LPD-1/fragment gets one home folder and not a nested one that lfrRepos misses.
 _lfrWorktreeDir() {
 	local name="${1:?_lfrWorktreeDir: no name}"
 	local root="${2:-${LFR_WORKTREE_ROOT:-${HOME}/liferay/repos}}"
 
-	printf '%s\n' "${root}/liferay-portal-${name}/portal"
+	printf '%s\n' "${root}/liferay-portal-${name//\//-}/portal"
 }
 
 # Echo the home folder of the checkout $1 when it is a nested worktree: the checkout

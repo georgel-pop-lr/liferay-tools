@@ -625,7 +625,7 @@ lfrWorktree() {
 			                                (a local branch, <remote>/<ref>, or a sha)
 
 			The worktree is one folder, liferay-portal-<branch> in LFR_WORKTREE_ROOT,
-			and you are moved into it. It holds the checkout (portal/), its bundle
+			and you are moved into it. A slash in <branch> becomes a dash in the folder. It holds the checkout (portal/), its bundle
 			(bundles/), and a marker (.lfr-worktree: repo, branch, database, source).
 			Your per-user *.${USER}.properties are copied in, pointed at
 			${project.dir}/../bundles. The bundle gets your portal-ext.properties, on a

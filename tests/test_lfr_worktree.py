@@ -351,6 +351,18 @@ class LfrWorktreeTest(LfrWorktreeTestCase):
 		self.assertEqual(["portal-lpd-1"], self.dbs())
 		self.assertEqual(1, len(self.psql_calls('create database "portal-lpd-1"')))
 
+	def test_makes_one_home_for_a_branch_with_a_slash(self):
+		result = self.bash('lfrWorktree "LPD-1/map-fragment"')
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		home = self.home_of("LPD-1-map-fragment")
+
+		self.assertTrue(os.path.isfile(os.path.join(home, "portal", "app.server.properties")))
+		self.assertFalse(os.path.exists(self.home_of("LPD-1")))
+		self.assertIn("LPD-1/map-fragment", self.branches())
+		self.assertEqual(["portal-lpd-1-map-fragment"], self.dbs())
+
 	def test_writes_the_marker(self):
 		home = self.make_worktree("LPD-1")
 

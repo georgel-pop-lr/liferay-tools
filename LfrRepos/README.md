@@ -128,8 +128,8 @@ the invoking bundle's `portal-ext.properties` copied in and its
 never share one database. The PostgreSQL database itself is created for you when
 `psql` can reach the server (UTF8, from `template0`); with a non-Postgres URL,
 no `psql`, or an unreachable server it prints a note and leaves it to the first
-startup. Slashes in a branch name become dashes in both the bundle directory
-and the database name.
+startup. Slashes in a branch name become dashes in the worktree folder and
+the database name, so `LPD-1/fragment` gets `liferay-portal-LPD-1-fragment`.
 
 A bundle directory already sitting at that path is what an
 `lfrWorktreeRemove --keep-bundle` leaves behind, and it used to be adopted in
