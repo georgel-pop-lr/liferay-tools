@@ -483,10 +483,10 @@ _recover_via_docker() {
 
 	local choice
 	while true; do
-		if ! read -r -p "  Reset the DB inside which container? (number, or Enter to abort): " choice; then
-			choice=""
+		if ! read -r -p "  Reset the DB inside which container? (number, or q to abort): " choice; then
+			choice=q
 		fi
-		if [ -z "$choice" ]; then
+		if [ "$choice" = q ] || [ "$choice" = Q ]; then
 			echo "  Aborted - nothing was deleted." >&2
 			exit 1
 		fi

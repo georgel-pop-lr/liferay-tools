@@ -138,7 +138,7 @@ _lfrCodeViewAgain() {
 		fi
 
 		case "${key}" in
-		b | B | '' | $'\e[D' | $'\eOD') printf '\n' >&2; return 0 ;;
+		b | B | $'\e[D' | $'\eOD') printf '\n' >&2; return 0 ;;
 		q | Q | $'\e') printf '\n' >&2; return 1 ;;
 		esac
 	done
