@@ -184,9 +184,15 @@ writes a stamp in its bundle (`.lfr-build-head`) with the commit that it built.
    `modules/` (`.m2`, `lib/development`, `lib/portal`, `tools/sdk`, the Gradle
    distribution, `tmp/lib-pre`, the compiled core). A tracked file is never
    replaced.
-8. It writes `.gradle/gradle.properties` with each path of the source bundle
-   changed to the new bundle, and each path of the source clone changed to the
-   worktree.
+8. It writes `.gradle/gradle.properties` with `ant update-gradle-properties` in
+   the worktree, so the paths are those of the worktree. If ant fails, it copies
+   the file of the source clone, with each path of the source bundle changed to
+   the new bundle, and each path of the source clone changed to the worktree.
+   Then it checks that `liferay.home` is the new bundle and that the `.m2` is in
+   the worktree. If not, it fails and prints the fix. The source file can name
+   old paths: on 2026-12-11 the master clone had moved after its build, and a
+   copy gave a worktree the old `.m2` and bundle. A deploy then failed, or went
+   to a folder outside the worktree with no error.
 
 With no valid build in the base, it says why for each source, and it makes the
 worktree as before: an empty bundle that needs `lfrAntAll`. An existing branch

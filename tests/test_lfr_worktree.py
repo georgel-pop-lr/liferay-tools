@@ -594,6 +594,109 @@ class NestedPropertiesTest(LfrWorktreeTestCase):
 			["app.server.tester.properties", "test.tester.properties"], sorted(os.listdir(dst)))
 
 
+class GradlePropertiesTest(LfrWorktreeTestCase):
+	"""_lfrWorktreeGradleProperties, after a copy of a source build.
+
+	On 2026-12-11 the master clone had moved after its build. Its
+	.gradle/gradle.properties still named the old .m2 and bundle, and the
+	copy put them in a worktree.
+	"""
+
+	def setUp(self):
+		super().setUp()
+
+		self.src = os.path.join(self.root, "src", "portal")
+		self.src_bundle = os.path.join(self.root, "src", "bundles")
+		self.dir = os.path.join(self.root, "wt", "portal")
+		self.dst_bundle = os.path.join(self.root, "wt", "bundles")
+		self.gradle = os.path.join(self.dir, ".gradle", "gradle.properties")
+		self.bin = os.path.join(self.root, "bin")
+
+		for path in (self.src, self.src_bundle, self.dir, self.dst_bundle, self.bin):
+			os.makedirs(path)
+
+		write(os.path.join(self.dir, "build.xml"), "<project />\n")
+
+	def source_file(self, clone, bundle):
+		write(
+			os.path.join(self.src, ".gradle", "gradle.properties"),
+			"liferay.home=%s\nsdk.dir=%s/tools/sdk\n"
+			"jacoco.agent.jar=-javaagent\\:%s/lib/jacoco.jar\n"
+			"systemProp.maven.repo.local=%s/.m2\n" % (bundle, clone, clone, clone))
+
+	def ant(self, home):
+		"""An ant that writes the file with liferay.home=<home>."""
+
+		path = os.path.join(self.bin, "ant")
+
+		write(
+			path,
+			'#!/bin/bash\necho "ant $*" >>"${FAKE_LOG}"\nmkdir -p .gradle\n'
+			'printf "liferay.home=%%s\\nsystemProp.maven.repo.local=%%s\\n" '
+			'"%s" "$PWD/.m2" >.gradle/gradle.properties\n' % home)
+		os.chmod(path, 0o755)
+
+	def run_function(self):
+		return self.bash(
+			'PATH="%s:${PATH}" _lfrWorktreeGradleProperties "%s" "%s" "%s" "%s"' % (
+				self.bin, self.src, self.dir, self.src_bundle, self.dst_bundle))
+
+	def test_ant_writes_the_paths_of_the_worktree(self):
+		self.source_file("/old/liferay-portal", "/old/bundles/liferay-bundle-master")
+		self.ant(self.dst_bundle)
+
+		result = self.run_function()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("ant -q update-gradle-properties", self.log())
+		self.assertEqual(
+			"liferay.home=%s\nsystemProp.maven.repo.local=%s/.m2\n" % (
+				self.dst_bundle, self.dir),
+			read(self.gradle))
+
+	def test_without_ant_rewrites_the_paths_of_the_source(self):
+		self.source_file(self.src, self.src_bundle)
+
+		result = self.run_function()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(
+			"liferay.home=%s\nsdk.dir=%s/tools/sdk\n"
+			"jacoco.agent.jar=-javaagent\\:%s/lib/jacoco.jar\n"
+			"systemProp.maven.repo.local=%s/.m2\n" % (
+				self.dst_bundle, self.dir, self.dir, self.dir),
+			read(self.gradle))
+
+	def test_without_ant_refuses_the_paths_of_a_moved_source(self):
+		self.source_file("/old/liferay-portal", "/old/bundles/liferay-bundle-master")
+
+		result = self.run_function()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("liferay.home=/old/bundles/liferay-bundle-master", result.stderr)
+		self.assertIn("would not go to %s" % self.dst_bundle, result.stderr)
+
+	def test_a_wrong_ant_result_falls_back_to_the_rewrite(self):
+		self.source_file(self.src, self.src_bundle)
+		self.ant("/somewhere/else")
+
+		result = self.run_function()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("liferay.home=%s\n" % self.dst_bundle, read(self.gradle))
+
+	def test_refuses_an_m2_outside_the_worktree(self):
+		write(
+			os.path.join(self.src, ".gradle", "gradle.properties"),
+			"liferay.home=%s\nsystemProp.maven.repo.local=/old/liferay-portal/.m2\n" % (
+				self.src_bundle))
+
+		result = self.run_function()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("systemProp.maven.repo.local=/old/liferay-portal/.m2", result.stderr)
+
+
 class DatabasePointersTest(LfrWorktreeTestCase):
 
 	def test_finds_each_config_that_names_the_database(self):

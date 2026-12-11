@@ -351,11 +351,10 @@ _lfrWorktreeSourcePick() {
 # place of its own, and keeps its data, logs, and database (lfrWorktreeCopyBundle).
 _lfrWorktreeCopyBundle() {
 	local src="${1}" dir="${2}" mode="${3-}"
-	local commit dst_bundle sidecar src_bundle src_real t
+	local commit dst_bundle sidecar src_bundle t
 
 	src_bundle="$(cd "${src}" && _lfrRepoBundleDir)" || return 1
 	dst_bundle="$(cd "${dir}" && _lfrRepoBundleDir)" || return 1
-	src_real="$(cd "${src}" && pwd -P)" || return 1
 
 	local -a delete=()
 
@@ -422,11 +421,70 @@ _lfrWorktreeCopyBundle() {
 		command grep -vE "^[^/]*\\.${USER}\\.properties/?$"
 	) | _lfrStep "Copy the build state of ${src}" rsync -rlpD --files-from=- "${src}/" "${dir}/" || return 1
 
-	# Gradle reads the bundle paths from .gradle/gradle.properties, which ant writes with
-	# absolute paths. Point the paths of the source bundle at the new bundle, and the
-	# other paths of the source clone at the worktree.
+	printf 'copied_from=%s\n' "${src_bundle}" >>"${dst_bundle}/${_LFR_BUILD_STAMP}"
+
+	echo "lfrWorktree: copied the bundle ($(du -sh "${dst_bundle}" 2>/dev/null | cut -f1)) and the build state of ${src}" >&2
+
+	_lfrWorktreeGradleProperties "${src}" "${dir}" "${src_bundle}" "${dst_bundle}"
+}
+
+# Echo the value of the key $2 in the properties file $1, with the escapes of ant
+# (\: and \=) removed.
+_lfrWorktreePropertyValue() {
+	sed -n "s/^${2//./\\.}=//p" "${1}" 2>/dev/null | head -1 | sed 's/\\\([:=]\)/\1/g'
+}
+
+# Return 0 when the .gradle/gradle.properties of the worktree $1 points Gradle at the
+# worktree: liferay.home is the bundle $2, and the local Maven repo, when set, is in $1.
+# Otherwise say which path is wrong on stderr and return 1.
+_lfrWorktreeGradlePropertiesValid() {
+	local dir="${1}" bundle="${2}"
+	local file="${dir}/.gradle/gradle.properties" home m2
+
+	[ -f "${file}" ] || {
+		echo "lfrWorktree: ${file} does not exist" >&2
+		return 1
+	}
+
+	home="$(_lfrWorktreePropertyValue "${file}" liferay.home)"
+	m2="$(_lfrWorktreePropertyValue "${file}" systemProp.maven.repo.local)"
+
+	if [ -z "${home}" ] || [ "$(realpath -m "${home}")" != "$(realpath -m "${bundle}")" ]; then
+		echo "lfrWorktree: ${file} has liferay.home=${home}, not ${bundle}" >&2
+		return 1
+	fi
+
+	case "$(realpath -m "${m2:-${dir}}")" in
+	"$(realpath -m "${dir}")" | "$(realpath -m "${dir}")"/*) ;;
+	*)
+		echo "lfrWorktree: ${file} has systemProp.maven.repo.local=${m2}, outside ${dir}" >&2
+		return 1
+		;;
+	esac
+}
+
+# Write the .gradle/gradle.properties of the worktree $2, the source clone $1 copied
+# into it. Gradle reads the bundle and the .m2 paths from that file, which ant writes
+# with absolute paths. The file of the source clone can name paths that no longer
+# exist: on 2026-12-11 the master clone had moved after its build, and the copy put the
+# old paths in a worktree. A deploy then failed, or went to a folder outside the
+# worktree with no error. So ant writes the file again in the worktree, from the paths
+# of the worktree. If ant fails, the paths of the source file are rewritten: those of
+# the source bundle $3 point at the bundle $4, and those of the source clone at $2. In
+# both cases the result is checked, and a wrong file returns 1.
+_lfrWorktreeGradleProperties() {
+	local src="${1}" dir="${2}" src_bundle="${3}" dst_bundle="${4}"
+	local abs key line src_real val
+
+	if [ -f "${dir}/build.xml" ] &&
+		(cd "${dir}" && ANT_OPTS="${ANT_OPTS:--Xmx2560m}" ant -q update-gradle-properties) >/dev/null 2>&1 &&
+		_lfrWorktreeGradlePropertiesValid "${dir}" "${dst_bundle}" 2>/dev/null; then
+		echo "lfrWorktree: ant update-gradle-properties pointed Gradle at ${dst_bundle}" >&2
+		return 0
+	fi
+
 	if [ -f "${src}/.gradle/gradle.properties" ]; then
-		local abs key line val
+		src_real="$(cd "${src}" && pwd -P)" || return 1
 
 		mkdir -p "${dir}/.gradle"
 
@@ -450,9 +508,10 @@ _lfrWorktreeCopyBundle() {
 		done <"${src}/.gradle/gradle.properties" >"${dir}/.gradle/gradle.properties"
 	fi
 
-	printf 'copied_from=%s\n' "${src_bundle}" >>"${dst_bundle}/${_LFR_BUILD_STAMP}"
-
-	echo "lfrWorktree: copied the bundle ($(du -sh "${dst_bundle}" 2>/dev/null | cut -f1)) and the build state of ${src}" >&2
+	_lfrWorktreeGradlePropertiesValid "${dir}" "${dst_bundle}" || {
+		echo "lfrWorktree: a Gradle deploy would not go to ${dst_bundle}. Run: cd ${dir} && ant update-gradle-properties" >&2
+		return 1
+	}
 }
 
 # A fresh worktree has nothing for IntelliJ to open, so offer lfrWorktreeIdeaInit once
@@ -784,7 +843,7 @@ lfrWorktree() {
 
 	if [ -n "${source}" ]; then
 		_lfrWorktreeCopyBundle "${source}" "${dir}" ||
-			echo "lfrWorktree: the copy of the bundle failed; the worktree needs lfrAntAll" >&2
+			echo "lfrWorktree: the copy of the bundle failed, see above" >&2
 	fi
 
 	# Share the Gradle build cache when the invoking clone shares it, so the first
@@ -851,9 +910,11 @@ lfrWorktreeCopyBundle() {
 			source clone whose head is the same commit as the build of another one,
 			with no local change: then that clone needs no lfrAntAll of its own. The Tomcat, the OSGi
 			modules, the Elasticsearch sidecar, and the build state of the clone (.m2,
-			lib, tmp/lib-pre, .gradle/gradle.properties) are replaced with the build of
-			the source. The database, data, logs, and portal-ext.properties stay. The
-			OSGi state and the JSP cache are cleared.
+			lib, tmp/lib-pre) are replaced with the build of the source. The database,
+			data, logs, and portal-ext.properties stay. The OSGi state and the JSP
+			cache are cleared. ant update-gradle-properties writes
+			.gradle/gradle.properties with the paths of the worktree. If liferay.home
+			is not the bundle of the worktree after that, the copy fails.
 
 			The branch must contain the commit of the source build. If no build fits,
 			it names each build, and you rebase onto one: lfrGitRebaseOnto <commit>. After the copy, it lists the
