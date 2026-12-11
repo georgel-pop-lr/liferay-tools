@@ -482,15 +482,19 @@ _recover_via_docker() {
 	fi
 
 	local choice
-	read -r -p "  Reset the DB inside which container? (number, or Enter to abort): " choice
-	if [ -z "$choice" ]; then
-		echo "  Aborted - nothing was deleted." >&2
-		exit 1
-	fi
-	if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#names[@]}" ]; then
-		echo "  Invalid selection - aborting." >&2
-		exit 1
-	fi
+	while true; do
+		if ! read -r -p "  Reset the DB inside which container? (number, or Enter to abort): " choice; then
+			choice=""
+		fi
+		if [ -z "$choice" ]; then
+			echo "  Aborted - nothing was deleted." >&2
+			exit 1
+		fi
+		if [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#names[@]}" ]; then
+			break
+		fi
+		echo "  Invalid selection - try again." >&2
+	done
 
 	local chosen="${names[$((choice - 1))]}"
 	echo "  Retrying via docker exec $chosen ..."

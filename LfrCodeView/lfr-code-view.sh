@@ -124,21 +124,24 @@ _lfrCodeViewAgain() {
 	[ -t 0 ] || return 1
 
 	printf '\n[<- or b] back to the list   [q] quit > ' >&2
-	read -rsn1 key
 
-	# An arrow arrives as ESC plus two more bytes, so pick those up before deciding;
-	# a bare Esc (nothing follows) stays a quit.
-	if [ "${key}" = $'\e' ]; then
-		read -rsn2 -t 0.2 rest
-		key="${key}${rest}"
-	fi
+	# Ignore any other key and wait for the next one, so a stray key does not quit.
+	while true; do
+		read -rsn1 key || { printf '\n' >&2; return 1; }
 
-	printf '\n' >&2
+		# An arrow arrives as ESC plus two more bytes, so pick those up before deciding;
+		# a bare Esc (nothing follows) stays a quit.
+		if [ "${key}" = $'\e' ]; then
+			rest=""
+			read -rsn2 -t 0.2 rest
+			key="${key}${rest}"
+		fi
 
-	case "${key}" in
-	b | B | '' | $'\e[D' | $'\eOD') return 0 ;;
-	*) return 1 ;;
-	esac
+		case "${key}" in
+		b | B | '' | $'\e[D' | $'\eOD') printf '\n' >&2; return 0 ;;
+		q | Q | $'\e') printf '\n' >&2; return 1 ;;
+		esac
+	done
 }
 
 # Write one entry's diff to stdout, colored, for the pager to page. "local" is
