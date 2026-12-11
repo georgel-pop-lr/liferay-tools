@@ -12,7 +12,9 @@ pull `assignee`, not a requested reviewer.
 - The apply mode reads `plan.json`, checks each pull again, and does the writes.
   `lfrPullsTriage` runs it only after you answer `y`. Before that, you can
   keep, change (`--reviewer PULL=LOGIN`), or skip (`--skip PULL`) each pull.
-  At the prompt, `s` skips the pull and goes to the next one.
+  At the prompt, `s` skips the pull and goes to the next one. If the answer
+  is not valid (a number that is not in the list, or a login that is not in
+  `config.local.yaml`), the prompt asks again.
 
 `lfrPullsTriage -h` has the procedure and the arguments. This file tells how
 the script selects a reviewer.

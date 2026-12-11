@@ -1201,6 +1201,7 @@ def _plan(args, progress):
 		"assigned": report["assigned"],
 		"created": NOW.isoformat(),
 		"repo": repo,
+		"reviewers": sorted(set(config["backend"]) | set(config["frontend"])),
 	}
 	os.makedirs(os.path.dirname(args.out), exist_ok=True)
 

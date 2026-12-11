@@ -36,6 +36,8 @@ _lfrPullsTriageHelp() {
 		  <number>  select that candidate
 		  s, n      skip: do not assign this pull
 		  <login>   assign this reviewer instead
+		If the answer is not valid (a number that is not in the list, or a
+		login that is not in config.local.yaml), it asks again.
 		Then it prints each write and asks "Apply? [y/N]". Only a y writes:
 		the assignee, the scope label, a comment, and the Jira assignee of
 		the ticket that is In Review.
@@ -103,6 +105,8 @@ _lfrPullsTriage() {
 	local -a logins
 	local me="${LFR_PULLS_USER:-$(_lfrStep "Read your GitHub user" gh api user --jq '.login' 2>/dev/null)}"
 	local number reviewer reason url title candidates answer choice kept=0 i
+	local -a known
+	mapfile -t known < <(jq -r '.reviewers // [] | .[]' "${plan}")
 
 	while IFS=$'\t' read -r number reviewer reason url title candidates; do
 		echo
@@ -118,17 +122,41 @@ _lfrPullsTriage() {
 			done
 
 			echo "    s) skip, do not assign this pull"
-			read -r -p "  Choose [1-${#logins[@]}/s/<login>] (Enter = 1): " answer < /dev/tty
 		else
 			echo "  proposed reviewer: ${reviewer} (${reason})"
-			read -r -p "  Accept? [Y/s/<login>] (s = skip) " answer < /dev/tty
 		fi
 
-		choice="${answer}"
+		# Ask again until the answer is valid, so that one typo does not stop
+		# the check of the plan after all the pulls.
+		while true; do
+			if [ "${#logins[@]}" -ge 2 ]; then
+				read -r -p "  Choose [1-${#logins[@]}/s/<login>] (Enter = 1): " answer < /dev/tty
+			else
+				read -r -p "  Accept? [Y/s/<login>] (s = skip) " answer < /dev/tty
+			fi
 
-		if [[ "${answer}" =~ ^[0-9]+$ ]] && [ "${answer}" -ge 1 ] && [ "${answer}" -le "${#logins[@]}" ]; then
-			choice="${logins[$((answer - 1))]%%:*}"
-		fi
+			choice="${answer}"
+
+			if [[ "${answer}" =~ ^[0-9]+$ ]]; then
+				if [ "${answer}" -ge 1 ] && [ "${answer}" -le "${#logins[@]}" ]; then
+					choice="${logins[$((answer - 1))]%%:*}"
+					break
+				fi
+
+				echo "  ${answer} is not a candidate number. Choose again."
+				continue
+			fi
+
+			case "${choice}" in
+			"" | y | Y | s | S | skip | n | N | "${reviewer}") break ;;
+			esac
+
+			if [ "${#known[@]}" -eq 0 ] || printf '%s\n' "${known[@]}" | grep -qxF -- "${choice}"; then
+				break
+			fi
+
+			echo "  ${choice} is not a reviewer in config.local.yaml. Choose again."
+		done
 
 		case "${choice}" in
 		"" | y | Y | "${reviewer}") kept=$((kept + 1)); choice="${reviewer}" ;;
