@@ -257,6 +257,7 @@ the build of a source clone (short alias `lfrwcb`). The worktree then needs no
 | `lfrWorktreeCopyBundle` | Copy the newest valid build of a source clone that the branch contains. Ask before the copy. |
 | `lfrWorktreeCopyBundle --from=<clone>` | Copy only from this clone, or from the worktree of the branch below in the stack. |
 | `lfrWorktreeCopyBundle -y` | Do not ask. |
+| `lfrWorktreeCopyBundle --accept-local` | Copy the bundle of the branch below also if it holds local changes of its worktree. |
 
 - It refuses while the bundle runs.
 - The branch must contain the commit of the build. If no build fits, it names
@@ -280,8 +281,12 @@ command copies it only if all of these are true:
   branch below.
 - Master does not have all the commits of the branch below. If it has them,
   copy the master build.
-- The worktree below has no local change in a deployed module, no rebase,
-  merge, or cherry-pick under way, and no `gradlew` or `ant` that runs in it.
+- The worktree below has no rebase, merge, or cherry-pick under way, and no
+  `gradlew` or `ant` that runs in it.
+- The bundle below holds no local change of the worktree below. A local change
+  is in the bundle if a deploy of its module came after it. A test file never
+  counts. A local change that is newer than each deploy is only a warning,
+  because the bundle holds it only if an earlier version of it was deployed.
 - This branch contains the head of the branch below. If not, run
   `lfrGitRebaseStack` first.
 - Each jar or war newer than the stamp is of a module that the branch below
@@ -293,7 +298,11 @@ command copies it only if all of these are true:
   gives each commit a new time. A change that was committed with no deploy and
   then written again by a rebase is not found.
 
-If a check fails, it prints each failed check and copies the master build.
+If a check fails, it prints each failed check and copies the master build. If
+the only failed check is a local change in the bundle below, the command names
+the files and asks if it can copy that bundle. With `-y`, or with no terminal,
+it does not ask: it copies the master build and tells you to run it again with
+`--accept-local`. Agree to it, or commit the change in the worktree below.
 With `--from=<worktree below>`, it stops instead. The bundle below can run:
 the copy skips its OSGi state, logs, data, and work folders. The copy adds
 `stack_head=<commit>` to the stamp, and it lists the modules that this branch

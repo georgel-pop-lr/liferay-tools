@@ -30,6 +30,7 @@ Run: python3 /media/georgelpop/Data/liferay/repos/lfrTools/tests/test_lfr_worktr
 """
 
 import os
+import pty
 import shutil
 import subprocess
 import sys
@@ -1415,13 +1416,50 @@ class StackSourceTest(LfrWorktreeTestCase):
 
 		self.assertEqual(0, result.returncode, result.stderr)
 
-	def test_refuses_local_changes_in_a_deployed_module(self):
-		write(os.path.join(self.below, self.MODULE, "src/main/java/Foo.java"), "class Foo { int c; }\n")
+	def local_change(self, path, when):
+		write(os.path.join(self.below, self.MODULE, path), "class Local {}\n")
+		self.age(os.path.join(self.below, self.MODULE, path), when)
+
+	def test_a_local_change_that_the_bundle_holds_returns_3(self):
+		self.local_change("src/main/java/Foo.java", self.t0 + 150)
+
+		result = self.check()
+
+		self.assertEqual(3, result.returncode, result.stderr)
+		self.assertEqual("%s\t%s\n" % (self.below, self.head_below()), result.stdout)
+		self.assertIn(
+			"its bundle holds these local changes, which no commit has: %s/src/main/java/Foo.java" % self.MODULE,
+			result.stderr)
+
+	def test_a_local_change_after_the_deploy_is_only_a_warning(self):
+		self.local_change("src/main/java/Bar.java", self.t0 + 300)
+
+		result = self.check()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn(
+			"warning: its bundle does not hold these local changes, unless an earlier version of them was deployed: %s/src/main/java/Bar.java" % self.MODULE,
+			result.stderr)
+
+	def test_a_local_test_file_does_not_count(self):
+		self.local_change("src/test/java/FooTest.java", self.t0 + 150)
+
+		result = self.check()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual("", result.stderr)
+
+	def test_a_local_change_with_another_failed_check_returns_1(self):
+		self.local_change("src/main/java/Foo.java", self.t0 + 150)
+		write(self.stamp, "commit=%s\nclean=0\n" % self.build)
+		self.age(self.stamp, self.t0)
 
 		result = self.check()
 
 		self.assertEqual(1, result.returncode)
-		self.assertIn("local changes in deployed modules: %s" % self.MODULE, result.stderr)
+		self.assertEqual("", result.stdout)
+		self.assertIn("ran on a tree with local changes", result.stderr)
+		self.assertIn("its bundle holds these local changes", result.stderr)
 
 	def test_refuses_a_branch_that_does_not_contain_the_head_below(self):
 		self.commit(self.below, "src/test/java/FooTest.java", "class FooTest { int b; }\n")
@@ -1500,6 +1538,64 @@ class StackSourceTest(LfrWorktreeTestCase):
 		self.assertEqual(1, result.returncode)
 		self.assertIn("is not deployed in its bundle", result.stderr)
 		self.assertIn("the bundle of the branch below does not fit; copy the master build", result.stderr)
+
+	def test_copy_bundle_with_yes_does_not_take_a_bundle_with_local_changes(self):
+		self.local_change("src/main/java/Foo.java", self.t0 + 150)
+
+		result = self.copy_bundle()
+
+		self.assertIn("its bundle holds these local changes", result.stderr)
+		self.assertIn("run again with --accept-local", result.stderr)
+		self.assertIn("the bundle of the branch below does not fit; copy the master build", result.stderr)
+		self.assertNotIn("the bundle of the branch below, at", result.stdout)
+
+	def test_copy_bundle_accept_local_takes_a_bundle_with_local_changes(self):
+		self.local_change("src/main/java/Foo.java", self.t0 + 150)
+
+		result = self.copy_bundle("--accept-local")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("its bundle holds these local changes", result.stderr)
+		self.assertIn("Source : %s (the bundle of the branch below, at %s)" % (
+			self.below, self.head_below()[:13]), result.stdout)
+
+	def copy_bundle_on_a_terminal(self, answers):
+		"""Run lfrWorktreeCopyBundle with no -y, with a terminal on stdin that gives answers."""
+
+		write(
+			os.path.join(self.below, ".gradle", "gradle.properties"),
+			"liferay.home=%s\nsystemProp.maven.repo.local=%s/.m2\n" % (self.bundle, self.below))
+
+		primary, secondary = pty.openpty()
+		os.write(primary, answers.encode())
+
+		try:
+			return subprocess.run(
+				["/bin/bash", "-c", PRELUDE + "lfrWorktreeCopyBundle"], capture_output=True,
+				cwd=self.clone, env=self.env(), start_new_session=True, stdin=secondary,
+				text=True, timeout=60)
+		finally:
+			os.close(primary)
+			os.close(secondary)
+
+	def test_copy_bundle_asks_and_takes_a_bundle_with_local_changes(self):
+		self.local_change("src/main/java/Foo.java", self.t0 + 150)
+
+		result = self.copy_bundle_on_a_terminal("y\ny\n")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("copy the bundle below with these local changes? [y/n]", result.stderr)
+		self.assertIn("Source : %s (the bundle of the branch below, at %s)" % (
+			self.below, self.head_below()[:13]), result.stdout)
+
+	def test_copy_bundle_asks_and_does_not_take_a_bundle_with_local_changes(self):
+		self.local_change("src/main/java/Foo.java", self.t0 + 150)
+
+		result = self.copy_bundle_on_a_terminal("n\nn\n")
+
+		self.assertIn("copy the bundle below with these local changes? [y/n]", result.stderr)
+		self.assertIn("the bundle of the branch below does not fit; copy the master build", result.stderr)
+		self.assertNotIn("the bundle of the branch below, at", result.stdout)
 
 	def test_copy_bundle_from_the_worktree_below_refuses_a_bundle_that_does_not_fit(self):
 		os.remove(self.jar)

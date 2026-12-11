@@ -857,34 +857,42 @@ lfrWorktree() {
 	_lfrWorktreeIdeaInitPrompt
 }
 
+# Echo the path to deploy for the file $2 of the worktree $1: a module, or a portal core
+# directory. Return 1 if no deploy holds the file.
+_lfrWorktreeFileModule() {
+	local root="${1}" file="${2}"
+	local dir
+
+	case "${file}" in
+	portal-impl/* | portal-kernel/* | portal-test/* | portal-web/* | util-*/*)
+		printf '%s\n' "${file%%/*}"
+		;;
+	modules/*)
+		dir="${root}/$(dirname "${file}")"
+
+		while [ "${dir}" != "${root}/modules" ] && [ "${dir}" != / ]; do
+			[ -f "${dir}/bnd.bnd" ] && [ -f "${dir}/build.gradle" ] && break
+			dir="$(dirname "${dir}")"
+		done
+
+		[ -f "${dir}/.lfrbuild-portal" ] || return 1
+		printf '%s\n' "${dir#"${root}/"}"
+		;;
+	*)
+		return 1
+		;;
+	esac
+}
+
 # Echo the modules of the worktree $1 that differ from commit $2 (committed, staged,
 # unstaged, or untracked), as the paths to deploy: a module, or a portal core directory.
 _lfrWorktreeChangedModules() {
 	local root="${1}" commit="${2}"
-	local file dir rel
+	local file rel
 	declare -A seen=()
 
 	while IFS= read -r file; do
-		case "${file}" in
-		portal-impl/* | portal-kernel/* | portal-test/* | portal-web/* | util-*/*)
-			rel="${file%%/*}"
-			;;
-		modules/*)
-			dir="${root}/$(dirname "${file}")"
-
-			while [ "${dir}" != "${root}/modules" ] && [ "${dir}" != / ]; do
-				[ -f "${dir}/bnd.bnd" ] && [ -f "${dir}/build.gradle" ] && break
-				dir="$(dirname "${dir}")"
-			done
-
-			[ -f "${dir}/.lfrbuild-portal" ] || continue
-			rel="${dir#"${root}/"}"
-			;;
-		*)
-			continue
-			;;
-		esac
-
+		rel="$(_lfrWorktreeFileModule "${root}" "${file}")" || continue
 		[ -n "${seen[${rel}]-}" ] && continue
 		seen[${rel}]=1
 		printf '%s\n' "${rel}"
@@ -985,8 +993,10 @@ _lfrWorktreeRewrittenAfter() {
 #   and holds the master base of the branch below,
 # - the branch below has commits that master does not have (else it is merged: use the
 #   master build),
-# - its worktree has no local change in a deployed module, no git operation under way,
-#   and no gradlew or ant that runs in it,
+# - its worktree has no git operation under way, and no gradlew or ant that runs in it,
+# - its bundle holds no local change: a deploy of the module came after the change. A
+#   test file does not count. A local change that is newer than each deploy is only a
+#   warning,
 # - this branch contains the head of the branch below (else run lfrGitRebaseStack),
 # - each jar or war newer than the stamp belongs to a module that the branch below
 #   changes. The test jars in osgi/test, and their copies in osgi/modules that a start
@@ -996,12 +1006,14 @@ _lfrWorktreeRewrittenAfter() {
 #   (_lfrWorktreeRewrittenAfter). File times, not commit times: a rebase gives each
 #   commit a new time.
 # Return 2, with no message, when the branch has no branch below. Return 1 and print each
-# failed check when the bundle does not fit.
+# failed check when the bundle does not fit. Return 3, and print the worktree and the
+# head, when the only failed check is that the bundle holds local changes: the caller
+# asks if that is OK.
 _lfrWorktreeStackSource() {
 	local root="${1}"
 	local below="" build bundle cur head i line m master_ref merge_base name newest p stack stale stamp stamp_time wt
-	local -a branches=() local_changes=() modules=() names=() reasons=() unknown=()
-	declare -A artifact=()
+	local -a branches=() held=() local_files=() modules=() names=() not_held=() reasons=() unknown=()
+	declare -A artifact=() local_module=()
 
 	cur="$(git -C "${root}" symbolic-ref --quiet --short HEAD)" || return 2
 	stack="$(git -C "${root}" config --get "branch.${cur}.lfrStack")" || return 2
@@ -1072,12 +1084,6 @@ _lfrWorktreeStackSource() {
 		fi
 	done
 
-	mapfile -t local_changes < <(_lfrWorktreeChangedModules "${wt}" HEAD)
-
-	if [ "${#local_changes[@]}" -gt 0 ]; then
-		reasons+=("${p}: its worktree has local changes in deployed modules: ${local_changes[*]}")
-	fi
-
 	if _lfrWorktreeBuildRunning "${wt}"; then
 		reasons+=("${p}: a gradlew or ant runs in ${wt}; try again when it ends")
 	fi
@@ -1090,6 +1096,19 @@ _lfrWorktreeStackSource() {
 	mapfile -t modules < <(_lfrWorktreeChangedModules "${wt}" "${build}")
 
 	for m in "${modules[@]}"; do
+		mapfile -t -O "${#names[@]}" names < <(_lfrWorktreeDeployNames "${wt}" "${m}")
+	done
+
+	# The local changes of the worktree below, except tests, which no deployed jar holds.
+	mapfile -t local_files < <(
+		cd "${wt}" &&
+		{ git diff --name-only HEAD; git ls-files --others --exclude-standard; } |
+		sort -u | command grep -vE '/src/test[^/]*/'
+	)
+
+	for line in "${local_files[@]}"; do
+		m="$(_lfrWorktreeFileModule "${wt}" "${line}")" || continue
+		local_module[${line}]="${m}"
 		mapfile -t -O "${#names[@]}" names < <(_lfrWorktreeDeployNames "${wt}" "${m}")
 	done
 
@@ -1132,14 +1151,25 @@ _lfrWorktreeStackSource() {
 		reasons+=("${p}: changed after the build ${build:0:13}, but no module of the branch: ${unknown[0]} (and $((${#unknown[@]} - 1)) more)")
 	fi
 
-	for m in "${modules[@]}"; do
-		newest=""
+	# A local change is in the bundle if a deploy of its module came after it. A local
+	# change that is newer than each deploy is not, unless an earlier version of it was
+	# deployed: only a warning.
+	for line in "${!local_module[@]}"; do
+		newest="$(_lfrWorktreeStackNewest "${wt}" "${local_module[${line}]}")"
 
-		while IFS= read -r name; do
-			[ -n "${artifact[${name}]-}" ] || continue
-			[ -z "${newest}" ] || awk -v a="${artifact[${name}]}" -v b="${newest}" 'BEGIN { exit !(a > b) }' &&
-				newest="${artifact[${name}]}"
-		done < <(_lfrWorktreeDeployNames "${wt}" "${m}")
+		if [ -n "${newest}" ] && { [ ! -e "${wt}/${line}" ] || [ "${newest%.*}" -ge "$(stat -c %Y "${wt}/${line}")" ]; }; then
+			held+=("${line}")
+		else
+			not_held+=("${line}")
+		fi
+	done
+
+	if [ "${#not_held[@]}" -gt 0 ]; then
+		echo "${p}: warning: its bundle does not hold these local changes, unless an earlier version of them was deployed: ${not_held[*]}" >&2
+	fi
+
+	for m in "${modules[@]}"; do
+		newest="$(_lfrWorktreeStackNewest "${wt}" "${m}")"
 
 		if [ -z "${newest}" ]; then
 			reasons+=("${p}: ${m} is not deployed in its bundle")
@@ -1164,10 +1194,32 @@ _lfrWorktreeStackSource() {
 
 	if [ "${#reasons[@]}" -gt 0 ]; then
 		printf '%s\n' "${reasons[@]}" >&2
+		[ "${#held[@]}" -gt 0 ] &&
+			echo "${p}: its bundle holds these local changes, which no commit has: ${held[*]}" >&2
 		return 1
 	fi
 
 	printf '%s\t%s\n' "${wt}" "${head}"
+
+	if [ "${#held[@]}" -gt 0 ]; then
+		echo "${p}: its bundle holds these local changes, which no commit has: ${held[*]}" >&2
+		return 3
+	fi
+}
+
+# Echo the newest time of a deployed file of the module $2 of the worktree $1, from the
+# map artifact of the caller (_lfrWorktreeStackSource), or nothing if none is deployed.
+_lfrWorktreeStackNewest() {
+	local wt="${1}" m="${2}"
+	local name newest=""
+
+	while IFS= read -r name; do
+		[ -n "${artifact[${name}]-}" ] || continue
+		[ -z "${newest}" ] || awk -v a="${artifact[${name}]}" -v b="${newest}" 'BEGIN { exit !(a > b) }' &&
+			newest="${artifact[${name}]}"
+	done < <(_lfrWorktreeDeployNames "${wt}" "${m}")
+
+	printf '%s' "${newest}"
 }
 
 # Give an existing worktree the built bundle of a source clone, in place of its own, so
@@ -1185,6 +1237,8 @@ lfrWorktreeCopyBundle() {
 			  lfrWorktreeCopyBundle --from=<clone>  copy from this clone, or from the
 			                                        worktree of the branch below
 			  lfrWorktreeCopyBundle -y              do not ask before the copy
+			  lfrWorktreeCopyBundle --accept-local  copy the bundle of the branch below
+			                                        also if it holds local changes
 
 			Run it inside the worktree, with its bundle stopped. It also runs in a
 			source clone whose head is the same commit as the build of another one,
@@ -1203,13 +1257,18 @@ lfrWorktreeCopyBundle() {
 			A branch of a stack (git config branch.<branch>.lfrStack) first tries the
 			bundle of the worktree of the branch below. It copies that bundle only if
 			the bundle holds the code of the head of the branch below: a clean build
-			that holds the master base of that branch, no local change in a deployed
-			module and no git operation or build under way in that worktree, this
+			that holds the master base of that branch, no git operation or build
+			under way in that worktree, no local change in its bundle, this
 			branch contains that head (else run lfrGitRebaseStack), each jar newer
 			than the stamp is of a module of that branch, and each module of that
 			branch is deployed after its last change. Then it lists only the modules
 			that this branch changes over that head. If a check fails, it says which
-			one, and it copies the master build. If master has the commits of the
+			one, and it copies the master build. A local change counts only if a
+			deploy of its module came after it, and a test file never counts. If
+			the bundle holds a local change and each other check passes, it names
+			the files and asks if it can copy that bundle. With -y or with no
+			terminal it does not ask: run it again with --accept-local after you
+			agree, or commit the change. If master has the commits of the
 			branch below, it copies the master build. The bundle below can run during
 			the copy.
 		EOF
@@ -1217,11 +1276,12 @@ lfrWorktreeCopyBundle() {
 		;;
 	esac
 
-	local from="" yes=0 a
+	local from="" yes=0 accept_local=0 a
 
 	for a in "$@"; do
 		case "${a}" in
 		--from=*) from="${a#--from=}" ;;
+		--accept-local) accept_local=1 ;;
 		-y | --yes) yes=1 ;;
 		*)
 			echo "lfrWorktreeCopyBundle: unknown argument ${a}; see -h" >&2
@@ -1298,6 +1358,21 @@ lfrWorktreeCopyBundle() {
 		stack_pick="$(_lfrWorktreeStackSource "${root}" 2>"${stack_log}")"
 		stack_rc=$?
 
+		if [ "${stack_rc}" = 3 ]; then
+			cat "${stack_log}" >&2
+			: >"${stack_log}"
+
+			if [ "${accept_local}" = 1 ]; then
+				stack_rc=0
+			elif [ "${yes}" != 1 ] && [ -t 0 ] &&
+					_lfrConfirm "lfrWorktreeCopyBundle: copy the bundle below with these local changes?"; then
+				stack_rc=0
+			else
+				echo "lfrWorktreeCopyBundle: to copy the bundle below with these local changes, run again with --accept-local" >&2
+				stack_rc=1
+			fi
+		fi
+
 		if [ -n "${from}" ]; then
 			if [ "${stack_rc}" != 0 ] ||
 					[ "$(cd "${stack_pick%%$'\t'*}" && pwd -P)" != "$(cd "${from}" && pwd -P)" ]; then
@@ -1309,6 +1384,7 @@ lfrWorktreeCopyBundle() {
 		fi
 
 		if [ "${stack_rc}" = 0 ]; then
+			cat "${stack_log}" >&2
 			pick="${stack_pick}"
 			stack=1
 		elif [ "${stack_rc}" = 1 ]; then
