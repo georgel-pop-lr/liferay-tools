@@ -237,6 +237,7 @@ lfrBundles stop-all       # stop every running bundle (asks to confirm)
 lfrBundles cd [<name>]    # cd to a bundle's Liferay home; never starts or stops anything
 lfrBundles upgrade [<name>] [args]   # run a stopped bundle's database upgrade tool
 lfrBundles wait <name> [--timeout S] [--quiet S] [--broken S]   # wait until a starting bundle is ready
+lfrBundlesLog [<name>] [-n N]   # follow the newest liferay log of a bundle
 ```
 
 `lfrBundles wait` prints one line for each gate: the JVM runs, HTTP 200 on the
@@ -253,6 +254,11 @@ silent on a broken bundle until the timeout. While HTTP is not 200, it prints a
 logs, or run a tool by hand. It lands in the Liferay home: the bundle
 directory itself, or the nested `liferay-dxp/` of a packaged DXP bundle. With
 no name it opens the same state-labelled picker as the toggle.
+
+`lfrBundlesLog` (also `lfrBundleLog` and `lfrbl`) follows the newest
+`logs/liferay.*.log` of a bundle with `tail -F`. With no name it opens the same
+picker as the toggle. `-n N` shows the last N lines first (default 100). The
+daily log changes its name at midnight, so run it again on the next day.
 
 `lfrBundles upgrade` runs the bundle's
 `tools/portal-tools-db-upgrade-client/db_upgrade_client.sh` in the foreground,

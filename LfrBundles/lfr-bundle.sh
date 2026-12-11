@@ -473,6 +473,47 @@ _lfrBundleWait() {
 	done
 }
 
+# Follow the newest liferay.*.log of a bundle. $1 is an optional bundle
+# name/path (empty opens the picker); -n N sets how many old lines to show
+# first (default 100). The daily log changes its name at midnight, so run it
+# again on the next day.
+_lfrBundleLog() {
+	local name="" lines=100 path log
+
+	while [ "$#" -gt 0 ]; do
+		case "${1}" in
+		-h | --help)
+			cat <<-'EOF'
+				lfrBundlesLog - follow the liferay log of a bundle.
+
+				Usage:
+				  lfrBundlesLog              pick a bundle from a list, then follow its log
+				  lfrBundlesLog <bundle>     follow the log of the named bundle (by name or path)
+				  lfrBundlesLog ... -n N     show the last N lines first (default 100)
+
+				It follows the newest logs/liferay.*.log of the bundle with tail -F.
+				Press Ctrl+C to stop, or Esc to cancel the picker.
+				lfrBundleLog and lfrbl are the same command.
+			EOF
+			return 0
+			;;
+		-n) lines="${2:?}"; shift 2 ;;
+		*) name="${1}"; shift ;;
+		esac
+	done
+
+	path="$(_lfrBundleNameOrPick "${name}" 'log of bundle> ')" || return 1
+	log="$(ls -t "$(_lfrBundleHome "${path}")"/logs/liferay.*.log 2>/dev/null | head -1)"
+
+	if [ -z "${log}" ]; then
+		echo "lfrBundlesLog: no liferay.*.log in $(_lfrBundleHome "${path}")/logs" >&2
+		return 1
+	fi
+
+	echo "Log: ${log}"
+	tail -n "${lines}" -F "${log}"
+}
+
 lfrBundles() {
 	case "${1-}" in
 	wait)
@@ -570,3 +611,8 @@ lfrb() { lfrBundles "$@"; }
 lfrBundle() { lfrBundles "$@"; }
 lfrRunBundle() { lfrBundles "$@"; }
 lfrrb() { lfrBundles "$@"; }
+
+# The log command on its own, under the plural and the singular name.
+lfrBundlesLog() { _lfrBundleLog "$@"; }
+lfrBundleLog() { _lfrBundleLog "$@"; }
+lfrbl() { _lfrBundleLog "$@"; }

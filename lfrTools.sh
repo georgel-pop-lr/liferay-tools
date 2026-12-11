@@ -64,6 +64,8 @@ lfrTools() {
 		  lfrBundles    start or stop a Liferay server (toggle); show status;
 		                cd to a bundle; run its database upgrade tool
 		  lfrRunBundle  same as lfrBundles (so is lfrBundle, its old name)
+		  lfrBundlesLog  pick a bundle, then follow its liferay log
+		                 (lfrBundleLog is the same)
 
 		Build
 		  lfrAntAll     run `ant all`, guarded (running server, shared bundle, one at a time,
@@ -115,7 +117,7 @@ lfrTools() {
 		  lfrReload     re-source lfrTools.sh, so edits to any tool take effect
 		                in this shell (no new terminal needed)
 
-		Every command has a short alias: lfrr, lfrw, lfrwp, lfrwn, lfrwr, lfrwcb, lfrs, lfrb, lfrrb,
+		Every command has a short alias: lfrr, lfrw, lfrwp, lfrwn, lfrwr, lfrwcb, lfrs, lfrb, lfrrb, lfrbl,
 		lfraa, lfrc, lfrcv, lfrp, lfrgc, lfrgcd, lfrgs, lfrgse, lfrgr, lfrgro, lfrgrs,
 		lfrgum, lfrgub, lfrgct, lfrpb, lfrptr, lfrptrw, lfrrl. Six expand to an lfrPulls subcommand:
 		lfrpw (week), lfrps (stats), lfrpt (ticket), lfrpf (a team or user's
