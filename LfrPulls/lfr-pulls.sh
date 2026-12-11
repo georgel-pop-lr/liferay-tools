@@ -1155,9 +1155,7 @@ _lfrPullsBump() {
 			rm -f "${bodyFile}" "${commentFile}"
 			return 0
 		fi
-		local answer
-		read -r -p "Resend? [y/N] " answer
-		if [[ ! "${answer}" =~ ^[Yy] ]]; then
+		if ! _lfrConfirm "Resend?"; then
 			rm -f "${bodyFile}" "${commentFile}"
 			return 0
 		fi

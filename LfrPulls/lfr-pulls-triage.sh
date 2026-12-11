@@ -38,12 +38,12 @@ _lfrPullsTriageHelp() {
 		  <login>   assign this reviewer instead
 		If the answer is not valid (a number that is not in the list, or a
 		login that is not in config.local.yaml), it asks again.
-		Then it prints each write and asks "Apply? [y/N]". Only a y writes:
+		Then it prints each write and asks "Apply? [y/n]". Only a y writes:
 		the assignee, the scope label, a comment, and the Jira assignee of
 		the ticket that is In Review.
 
 		For each pull that you assign to yourself, it then asks "Create a
-		worktree with its branch? [y/N]". A y runs lfrWorktreePull on the
+		worktree with its branch? [y/n]". A y runs lfrWorktreePull on the
 		pull (see lfrWorktreePull -h). LFR_PULLS_TRIAGE_WORKTREE in
 		lfr-pulls.local.conf changes this: ask (the default), on (create it
 		and do not ask), or off (do not create it). Set it with
@@ -151,7 +151,7 @@ _lfrPullsTriage() {
 			"" | y | Y | s | S | skip | n | N | "${reviewer}") break ;;
 			esac
 
-			if [ "${#known[@]}" -eq 0 ] || printf '%s\n' "${known[@]}" | grep -qxF -- "${choice}"; then
+			if [ "${#known[@]}" -eq 0 ] || printf '%s\n' "${known[@]}" | command grep -qxF -- "${choice}"; then
 				break
 			fi
 
@@ -177,12 +177,13 @@ _lfrPullsTriage() {
 	_lfrStep "Check the plan" python3 "${script}" --apply "${plan}" --print-only "${applyArgs[@]}" || return 1
 
 	echo
-	read -r -p "Apply? [y/N] " answer < /dev/tty
 
-	case "${answer}" in
-	y | Y) _lfrStep "Apply the plan on GitHub" python3 "${script}" --apply "${plan}" "${applyArgs[@]}" || return 1 ;;
-	*) echo "Nothing was written."; return 0 ;;
-	esac
+	if ! _lfrConfirm "Apply?"; then
+		echo "Nothing was written."
+		return 0
+	fi
+
+	_lfrStep "Apply the plan on GitHub" python3 "${script}" --apply "${plan}" "${applyArgs[@]}" || return 1
 
 	_lfrPullsTriageOfferWorktrees "$(jq -r '.repo' "${plan}")" "${me}" "${mine[@]}"
 }
@@ -190,7 +191,7 @@ _lfrPullsTriage() {
 # Offer a worktree for each pull that you took: _lfrPullsTriageOfferWorktrees
 # <repo> <your login> <pull>...
 _lfrPullsTriageOfferWorktrees() {
-	local repo="${1}" me="${2}" number answer
+	local repo="${1}" me="${2}" number
 	shift 2
 
 	# Offer a worktree for each pull that you took. The apply can skip a pull
@@ -212,15 +213,9 @@ _lfrPullsTriageOfferWorktrees() {
 			--jq '.assignees[].login' 2>/dev/null | grep -qx "${me}" || continue
 		echo
 
-		if [ "${worktree}" = "on" ]; then
-			answer="y"
-		else
-			read -r -p "You review #${number}. Create a worktree with its branch? [y/N] " answer < /dev/tty
+		if [ "${worktree}" = "on" ] || _lfrConfirm "You review #${number}. Create a worktree with its branch?"; then
+			(lfrWorktreePull "https://github.com/${repo}/pull/${number}")
 		fi
-
-		case "${answer}" in
-		y | Y) (lfrWorktreePull "https://github.com/${repo}/pull/${number}") ;;
-		esac
 	done
 }
 

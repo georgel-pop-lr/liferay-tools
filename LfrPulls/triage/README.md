@@ -189,7 +189,7 @@ Apply mode does these steps for each assignment in the plan:
 `--print-only` shows these writes and does not do them.
 
 After the apply, `lfrPullsTriage` asks about each pull that you assigned to
-yourself: "Create a worktree with its branch? [y/N]". It asks only if GitHub
+yourself: "Create a worktree with its branch? [y/n]". It asks only if GitHub
 shows you as the assignee, because the apply can skip a pull. A `y` runs
 `lfrWorktreePull` on the pull. That command fetches the head of the pull into a
 local branch with the name of the pull branch, checks the head SHA, and runs
