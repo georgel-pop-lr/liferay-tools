@@ -891,6 +891,285 @@ _lfrWorktreeChangedModules() {
 	done < <(cd "${root}" && { git diff --name-only "${commit}"; git ls-files --others --exclude-standard; } | sort -u)
 }
 
+# The names of the files that a deploy of the module $2 of the checkout $1 writes: the
+# Bundle-SymbolicName and the folder name of a module, or for the portal core the folder
+# name and its snapshot name in .m2 (portal-kernel and com.liferay.portal.kernel).
+_lfrWorktreeDeployNames() {
+	local root="${1}" rel="${2}"
+
+	case "${rel}" in
+	modules/*)
+		sed -n 's/^Bundle-SymbolicName:[[:space:]]*\([^;[:space:]]*\).*/\1/p' "${root}/${rel}/bnd.bnd" 2>/dev/null | head -1
+		basename "${rel}"
+		;;
+	*)
+		printf '%s\ncom.liferay.%s\n' "${rel}" "${rel//-/.}"
+		;;
+	esac
+}
+
+# Return 0 when a gradlew or ant process runs in the checkout $1, that is, its current
+# folder is in $1. The command lines are read from /proc, as in _lfrWorktreeGradleDaemonPids.
+_lfrWorktreeBuildRunning() {
+	local dir="${1%/}" proc cwd
+
+	for proc in /proc/[0-9]*; do
+		cwd="$(readlink "${proc}/cwd" 2>/dev/null)" || continue
+
+		case "${cwd}/" in
+		"${dir}/"*) ;;
+		*) continue ;;
+		esac
+
+		tr '\0' ' ' <"${proc}/cmdline" 2>/dev/null |
+			command grep -qE 'GradleWrapperMain|org\.apache\.tools\.ant\.launch|(^|/)gradlew( |$)' && return 0
+	done
+
+	return 1
+}
+
+# Return 0 when the file $3 of the worktree $1 is newer than the deploy time $4 (seconds)
+# only because git wrote it again. Both must be true: a rebase, reset, checkout, merge, or
+# cherry-pick ran in the worktree after the deploy and at or before the time of the file,
+# and the content of the file is the same as on the branch $2 at the deploy, or as in the
+# first commit of the branch after the deploy (the commit of the change that was deployed).
+# A change that was committed with no deploy and then written again by a rebase is not
+# found.
+_lfrWorktreeRewrittenAfter() {
+	local wt="${1}" branch="${2}" file="${3}" deploy="${4}"
+	local after="" at_deploy="" mtime now sha t
+
+	mtime="$(stat -c %Y "${wt}/${file}")" || return 1
+
+	git -C "${wt}" reflog show --date=unix --format='%gd %gs' HEAD 2>/dev/null |
+		awk -v a="${deploy}" -v b="$((mtime + 5))" '
+			{
+				t = $1
+				sub(/.*@\{/, "", t)
+				sub(/\}.*/, "", t)
+				$1 = ""
+
+				if (t + 0 >= a && t + 0 <= b && $0 ~ /^ (rebase|reset|checkout|merge|cherry-pick|pull)/) {
+					found = 1
+					exit
+				}
+			}
+			END { exit !found }' || return 1
+
+	while read -r sha t; do
+		t="${t##*@\{}"
+		t="${t%\}}"
+
+		if [ "${t}" -le "${deploy}" ]; then
+			at_deploy="${sha}"
+			break
+		fi
+
+		after="${sha}"
+	done < <(git -C "${wt}" reflog show --date=unix --format='%H %gd' "refs/heads/${branch}" 2>/dev/null)
+
+	now="$(git -C "${wt}" rev-parse --verify --quiet "HEAD:${file}")" || return 1
+
+	for sha in "${at_deploy}" "${after}"; do
+		[ -n "${sha}" ] && [ "$(git -C "${wt}" rev-parse --verify --quiet "${sha}:${file}")" = "${now}" ] && return 0
+	done
+
+	return 1
+}
+
+# Echo "<worktree><TAB><head>" for the branch below the branch of the checkout $1 in its
+# stack (git config branch.<branch>.lfrStack), when the bundle of the worktree of that
+# branch holds the code of its head, so that the branch can copy that bundle in place of
+# the master build. The checks:
+# - the stamp of that bundle is from a clean build, and its commit is in the branch below
+#   and holds the master base of the branch below,
+# - the branch below has commits that master does not have (else it is merged: use the
+#   master build),
+# - its worktree has no local change in a deployed module, no git operation under way,
+#   and no gradlew or ant that runs in it,
+# - this branch contains the head of the branch below (else run lfrGitRebaseStack),
+# - each jar or war newer than the stamp belongs to a module that the branch below
+#   changes. The test jars in osgi/test, and their copies in osgi/modules that a start
+#   with -t makes, do not count,
+# - each module that the branch below changes has a jar newer than each file that it
+#   changes, except a file that git wrote again with the same content
+#   (_lfrWorktreeRewrittenAfter). File times, not commit times: a rebase gives each
+#   commit a new time.
+# Return 2, with no message, when the branch has no branch below. Return 1 and print each
+# failed check when the bundle does not fit.
+_lfrWorktreeStackSource() {
+	local root="${1}"
+	local below="" build bundle cur head i line m master_ref merge_base name newest p stack stale stamp stamp_time wt
+	local -a branches=() local_changes=() modules=() names=() reasons=() unknown=()
+	declare -A artifact=()
+
+	cur="$(git -C "${root}" symbolic-ref --quiet --short HEAD)" || return 2
+	stack="$(git -C "${root}" config --get "branch.${cur}.lfrStack")" || return 2
+	read -ra branches <<<"${stack}"
+
+	for ((i = 1; i < ${#branches[@]}; i++)); do
+		[ "${branches[i]}" = "${cur}" ] && below="${branches[i - 1]}"
+	done
+
+	[ -n "${below}" ] || return 2
+
+	p="lfrWorktreeCopyBundle: the branch below, ${below}"
+
+	wt="$(git -C "${root}" worktree list --porcelain |
+		awk -v b="branch refs/heads/${below}" '/^worktree /{w = substr($0, 10)} $0 == b {print w; exit}')"
+
+	if [ -z "${wt}" ]; then
+		echo "${p}, has no worktree" >&2
+		return 1
+	fi
+
+	head="$(git -C "${root}" rev-parse --verify --quiet "refs/heads/${below}")" || return 1
+
+	bundle="$(cd "${wt}" && _lfrRepoBundleDir)" || {
+		echo "${p}: cannot resolve the bundle of ${wt}" >&2
+		return 1
+	}
+
+	stamp="${bundle}/${_LFR_BUILD_STAMP}"
+
+	if [ ! -f "${stamp}" ]; then
+		echo "${p}: its bundle has no build stamp: ${bundle}" >&2
+		return 1
+	fi
+
+	build="$(_lfrWorktreeStampValue "${stamp}" commit)"
+
+	if [ "$(_lfrWorktreeStampValue "${stamp}" clean)" != 1 ]; then
+		reasons+=("${p}: the build ${build:0:13} of its bundle ran on a tree with local changes")
+	fi
+
+	if ! git -C "${root}" merge-base --is-ancestor "${build}" "${head}" 2>/dev/null; then
+		echo "${p}: the build ${build:0:13} of its bundle is not in the branch" >&2
+		return 1
+	fi
+
+	for master_ref in refs/remotes/upstream/master refs/remotes/origin/master refs/heads/master; do
+		git -C "${root}" show-ref --verify --quiet "${master_ref}" && break
+		master_ref=""
+	done
+
+	if [ -n "${master_ref}" ] && merge_base="$(git -C "${root}" merge-base "${head}" "${master_ref}")"; then
+		if ! git -C "${root}" cherry "${master_ref}" "${head}" "${merge_base}" | command grep -q '^+'; then
+			echo "${p}: master has each commit of the branch; copy the master build" >&2
+			return 1
+		fi
+
+		if ! git -C "${root}" merge-base --is-ancestor "${merge_base}" "${build}"; then
+			echo "${p}: its base ${merge_base:0:13} is newer than the build ${build:0:13} of its bundle" >&2
+			return 1
+		fi
+	fi
+
+	for i in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD; do
+		if [ -e "$(git -C "${wt}" rev-parse --git-path "${i}")" ]; then
+			reasons+=("${p}: a git operation is under way in ${wt} (${i})")
+			break
+		fi
+	done
+
+	mapfile -t local_changes < <(_lfrWorktreeChangedModules "${wt}" HEAD)
+
+	if [ "${#local_changes[@]}" -gt 0 ]; then
+		reasons+=("${p}: its worktree has local changes in deployed modules: ${local_changes[*]}")
+	fi
+
+	if _lfrWorktreeBuildRunning "${wt}"; then
+		reasons+=("${p}: a gradlew or ant runs in ${wt}; try again when it ends")
+	fi
+
+	if ! git -C "${root}" merge-base --is-ancestor "${head}" HEAD; then
+		reasons+=("${p}: this branch does not contain its head ${head:0:13}; run lfrGitRebaseStack first")
+	fi
+
+	# The deployed files, with the newest time of each name, and the files newer than the stamp.
+	mapfile -t modules < <(_lfrWorktreeChangedModules "${wt}" "${build}")
+
+	for m in "${modules[@]}"; do
+		mapfile -t -O "${#names[@]}" names < <(_lfrWorktreeDeployNames "${wt}" "${m}")
+	done
+
+	stamp_time="$(stat -c %Y "${stamp}")"
+
+	while IFS=$'\t' read -r line name newest; do
+		case "${line}" in
+		N) artifact[${name}]="${newest}" ;;
+		U)
+			# A start with -t copies the test jars of osgi/test into osgi/modules.
+			[ "${name#"${bundle}/osgi/modules/"}" != "${name}" ] &&
+				cmp -s "${name}" "${bundle}/osgi/test/${name##*/}" && continue
+			unknown+=("${name}")
+			;;
+		esac
+	done < <(
+		find "${bundle}/osgi" "${bundle}"/tomcat-*/webapps "${wt}/.m2" \
+			-path "${bundle}/osgi/state" -prune -o \
+			-type f \( -name '*.jar' -o -name '*.war' \) -printf '%T@\t%p\n' 2>/dev/null |
+		awk -F '\t' -v stamp="${stamp_time}" -v test="${bundle}/osgi/test/" -v list="$(printf '%s\n' "${names[@]}")" '
+			BEGIN { n = split(list, want, "\n") }
+			{
+				base = $2
+				sub(/.*\//, "", base)
+				hit = 0
+
+				for (i = 1; i <= n; i++) {
+					if (want[i] == "") continue
+					if (base == want[i] ".jar" || base == want[i] ".war" || index(base, want[i] "-") == 1) {
+						hit = 1
+						if ($1 > best[want[i]]) best[want[i]] = $1
+					}
+				}
+
+				if (!hit && $1 > stamp + 1 && index($2, test) != 1) print "U\t" $2 "\t"
+			}
+			END { for (w in best) print "N\t" w "\t" best[w] }')
+
+	if [ "${#unknown[@]}" -gt 0 ]; then
+		reasons+=("${p}: changed after the build ${build:0:13}, but no module of the branch: ${unknown[0]} (and $((${#unknown[@]} - 1)) more)")
+	fi
+
+	for m in "${modules[@]}"; do
+		newest=""
+
+		while IFS= read -r name; do
+			[ -n "${artifact[${name}]-}" ] || continue
+			[ -z "${newest}" ] || awk -v a="${artifact[${name}]}" -v b="${newest}" 'BEGIN { exit !(a > b) }' &&
+				newest="${artifact[${name}]}"
+		done < <(_lfrWorktreeDeployNames "${wt}" "${m}")
+
+		if [ -z "${newest}" ]; then
+			reasons+=("${p}: ${m} is not deployed in its bundle")
+			continue
+		fi
+
+		newest="${newest%.*}"
+		stale=""
+
+		while IFS= read -r line; do
+			[ -f "${wt}/${line}" ] || continue
+			[ "$(stat -c %Y "${wt}/${line}")" -gt "${newest}" ] || continue
+			_lfrWorktreeRewrittenAfter "${wt}" "${below}" "${line}" "${newest}" && continue
+			stale="${line}"
+			break
+		done < <(git -C "${wt}" diff --name-only "${build}" -- "${m}" | command grep -vE '/src/test[^/]*/')
+
+		if [ -n "${stale}" ]; then
+			reasons+=("${p}: ${m} is not deployed after the change of ${stale##*/}")
+		fi
+	done
+
+	if [ "${#reasons[@]}" -gt 0 ]; then
+		printf '%s\n' "${reasons[@]}" >&2
+		return 1
+	fi
+
+	printf '%s\t%s\n' "${wt}" "${head}"
+}
+
 # Give an existing worktree the built bundle of a source clone, in place of its own, so
 # it needs no `ant all`. Keeps the database, data, logs, and portal-ext.properties.
 lfrWorktreeCopyBundle() {
@@ -903,7 +1182,8 @@ lfrWorktreeCopyBundle() {
 			  lfrWorktreeCopyBundle                 copy the newest build of a clone in
 			                                        LFR_WORKTREE_SOURCES that this branch
 			                                        contains
-			  lfrWorktreeCopyBundle --from=<clone>  copy from this clone
+			  lfrWorktreeCopyBundle --from=<clone>  copy from this clone, or from the
+			                                        worktree of the branch below
 			  lfrWorktreeCopyBundle -y              do not ask before the copy
 
 			Run it inside the worktree, with its bundle stopped. It also runs in a
@@ -919,6 +1199,19 @@ lfrWorktreeCopyBundle() {
 			The branch must contain the commit of the source build. If no build fits,
 			it names each build, and you rebase onto one: lfrGitRebaseOnto <commit>. After the copy, it lists the
 			modules that the branch changes: deploy them, or the bundle runs master.
+
+			A branch of a stack (git config branch.<branch>.lfrStack) first tries the
+			bundle of the worktree of the branch below. It copies that bundle only if
+			the bundle holds the code of the head of the branch below: a clean build
+			that holds the master base of that branch, no local change in a deployed
+			module and no git operation or build under way in that worktree, this
+			branch contains that head (else run lfrGitRebaseStack), each jar newer
+			than the stamp is of a module of that branch, and each module of that
+			branch is deployed after its last change. Then it lists only the modules
+			that this branch changes over that head. If a check fails, it says which
+			one, and it copies the master build. If master has the commits of the
+			branch below, it copies the master build. The bundle below can run during
+			the copy.
 		EOF
 		return 0
 		;;
@@ -991,6 +1284,41 @@ lfrWorktreeCopyBundle() {
 		fi
 	fi
 
+	# A branch of a stack copies the bundle of the branch below while that bundle holds the
+	# code of its head (_lfrWorktreeStackSource). If it does not, the branch copies the master
+	# build. --from=<worktree of the branch below> takes only that bundle.
+	local stack=0 stack_log stack_pick="" stack_rc=2 from_source=0
+
+	for s in "${LFR_WORKTREE_SOURCES[@]}"; do
+		[ -n "${from}" ] && [ "$(cd "${s}" 2>/dev/null && pwd -P)" = "$(cd "${from}" && pwd -P)" ] && from_source=1
+	done
+
+	if [ "${is_source}" = 0 ] && [ "${from_source}" = 0 ]; then
+		stack_log="$(mktemp)"
+		stack_pick="$(_lfrWorktreeStackSource "${root}" 2>"${stack_log}")"
+		stack_rc=$?
+
+		if [ -n "${from}" ]; then
+			if [ "${stack_rc}" != 0 ] ||
+					[ "$(cd "${stack_pick%%$'\t'*}" && pwd -P)" != "$(cd "${from}" && pwd -P)" ]; then
+				cat "${stack_log}" >&2
+				rm -f "${stack_log}"
+				echo "lfrWorktreeCopyBundle: ${from} is not a source clone, and not a worktree of the branch below whose bundle fits" >&2
+				return 1
+			fi
+		fi
+
+		if [ "${stack_rc}" = 0 ]; then
+			pick="${stack_pick}"
+			stack=1
+		elif [ "${stack_rc}" = 1 ]; then
+			cat "${stack_log}" >&2
+			echo "lfrWorktreeCopyBundle: the bundle of the branch below does not fit; copy the master build" >&2
+		fi
+
+		rm -f "${stack_log}"
+	fi
+
 	[ -n "${pick-}" ] || pick="$(cd "${root}" && _lfrWorktreeSourcePick HEAD "${from}")" || {
 		echo "lfrWorktreeCopyBundle: this branch contains no build of a source clone." >&2
 		echo "  Rebase it onto a build above, so the branch and the bundle hold the same code: lfrGitRebaseOnto <commit>" >&2
@@ -1000,7 +1328,16 @@ lfrWorktreeCopyBundle() {
 	source="${pick%%$'\t'*}"
 	commit="${pick#*$'\t'}"
 
-	echo "Source : ${source} (build of ${commit:0:13})"
+	if [ "${stack}" = 1 ]; then
+		echo "Source : ${source} (the bundle of the branch below, at ${commit:0:13})"
+
+		if declare -F _lfrBundlePidForDir >/dev/null 2>&1 &&
+				pid="$(_lfrBundlePidForDir "$(cd "${source}" && _lfrRepoBundleDir)")"; then
+			echo "         It runs (PID ${pid}). The copy skips its OSGi state, logs, data, and work folders."
+		fi
+	else
+		echo "Source : ${source} (build of ${commit:0:13})"
+	fi
 	echo "Bundle : ${bundle} (its Tomcat and OSGi modules are replaced; database, data, and logs stay)"
 
 	if [ "${yes}" != 1 ] && ! _lfrConfirm "lfrWorktreeCopyBundle: copy?"; then
@@ -1009,6 +1346,10 @@ lfrWorktreeCopyBundle() {
 	fi
 
 	(cd "${root}" && _lfrWorktreeCopyBundle "${source}" "${root}" replace) || return 1
+
+	if [ "${stack}" = 1 ]; then
+		printf 'stack_head=%s\n' "${commit}" >>"${bundle}/${_LFR_BUILD_STAMP}"
+	fi
 
 	# The copy gives the compiled core a new mtime, newer than each source of the
 	# checkout. Ant compares mtimes, so an ant deploy of the core skips each change of

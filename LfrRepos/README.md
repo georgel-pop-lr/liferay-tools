@@ -255,7 +255,7 @@ the build of a source clone (short alias `lfrwcb`). The worktree then needs no
 | Invocation | Behavior |
 |---|---|
 | `lfrWorktreeCopyBundle` | Copy the newest valid build of a source clone that the branch contains. Ask before the copy. |
-| `lfrWorktreeCopyBundle --from=<clone>` | Copy only from this clone. |
+| `lfrWorktreeCopyBundle --from=<clone>` | Copy only from this clone, or from the worktree of the branch below in the stack. |
 | `lfrWorktreeCopyBundle -y` | Do not ask. |
 
 - It refuses while the bundle runs.
@@ -269,6 +269,35 @@ the build of a source clone (short alias `lfrwcb`). The worktree then needs no
   bundle runs the build until you deploy them. A portal core directory
   (`portal-kernel`, `portal-impl`, `util-*`) needs
   `ant deploy install-portal-snapshot` and a restart.
+
+**A branch of a stack.** If git config `branch.<branch>.lfrStack` names a branch
+below this one, the command first tries the bundle of the worktree of that
+branch (`_lfrWorktreeStackSource`). That bundle has the master build and the
+deploys of the branch below, so this branch deploys only its own modules. The
+command copies it only if all of these are true:
+
+- The stamp is from a clean build, and the build holds the master base of the
+  branch below.
+- Master does not have all the commits of the branch below. If it has them,
+  copy the master build.
+- The worktree below has no local change in a deployed module, no rebase,
+  merge, or cherry-pick under way, and no `gradlew` or `ant` that runs in it.
+- This branch contains the head of the branch below. If not, run
+  `lfrGitRebaseStack` first.
+- Each jar or war newer than the stamp is of a module that the branch below
+  changes. The test jars in `osgi/test`, and their copies in `osgi/modules`
+  from a start with `-t`, do not count.
+- Each module that the branch below changes has a jar newer than each file
+  that it changes. A file that a rebase, reset, or checkout wrote again with the
+  same content does not count. The check uses file times, because a rebase
+  gives each commit a new time. A change that was committed with no deploy and
+  then written again by a rebase is not found.
+
+If a check fails, it prints each failed check and copies the master build.
+With `--from=<worktree below>`, it stops instead. The bundle below can run:
+the copy skips its OSGi state, logs, data, and work folders. The copy adds
+`stack_head=<commit>` to the stamp, and it lists the modules that this branch
+changes over that commit.
 
 It also runs in a source clone, with one rule: the clone has no local change,
 and its head is the same commit as the build of another source. Then that

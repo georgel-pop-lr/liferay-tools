@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.dont_write_bytecode = True
@@ -51,7 +52,7 @@ FAKE_USER = "tester"
 # The plain tools that the functions use. Only these get a link in the
 # sysbin folder, so a real psql, idea, or gradle is never on the PATH.
 SYSTEM_TOOLS = [
-	"awk", "basename", "bash", "cat", "chmod", "comm", "cp", "cut", "date",
+	"awk", "basename", "bash", "cat", "chmod", "cmp", "comm", "cp", "cut", "date",
 	"diff", "dirname", "du", "env", "find", "git", "grep", "head", "ln", "ls",
 	"mkdir", "mktemp", "mv", "readlink", "realpath", "rm", "rmdir", "sed", "seq",
 	"sh", "sleep", "sort", "stat", "tail", "tar", "tee", "touch", "tr",
@@ -1246,6 +1247,268 @@ class RenameTest(LfrWorktreeTestCase):
 		self.assertEqual(0, result.returncode, result.stderr)
 		self.assertTrue(os.path.isdir(os.path.join(self.home_of("LPD-5"), "portal")))
 		self.assertEqual(["portal-lpd-5"], self.dbs())
+
+
+class StackSourceTest(LfrWorktreeTestCase):
+	"""_lfrWorktreeStackSource and lfrWorktreeCopyBundle on a branch of a stack.
+
+	The clone has the branch "below" with a change of the module foo-service, and the
+	branch "top" on it, with git config branch.top.lfrStack = "below top". The worktree
+	of "below" has a bundle with the master build B (the stamp) and a jar of foo-service
+	deployed after the change. Set on 2026-12-11, on LPD-109973: the branch copied the
+	bundle of the branch below by hand, and a rebase gave each file of the branch below
+	a new time.
+	"""
+
+	MODULE = "modules/apps/foo/foo-service"
+
+	def setUp(self):
+		super().setUp()
+
+		module = os.path.join(self.clone, self.MODULE)
+
+		write(os.path.join(module, "bnd.bnd"), "Bundle-SymbolicName: com.liferay.foo.service\n")
+		write(os.path.join(module, "build.gradle"), "")
+		write(os.path.join(module, ".lfrbuild-portal"), "")
+		write(os.path.join(module, "src/main/java/Foo.java"), "class Foo {}\n")
+		write(os.path.join(module, "src/test/java/FooTest.java"), "class FooTest {}\n")
+		self.git(self.clone, "add", "-A")
+		self.git(self.clone, "commit", "-q", "-m", "Build")
+
+		self.build = self.git(self.clone, "rev-parse", "HEAD")
+
+		self.git(self.clone, "checkout", "-q", "-b", "below")
+		self.commit(self.clone, "src/main/java/Foo.java", "class Foo { int a; }\n")
+		self.git(self.clone, "checkout", "-q", "-b", "top")
+		write(os.path.join(self.clone, "top.txt"), "top\n")
+		self.git(self.clone, "add", "-A")
+		self.git(self.clone, "commit", "-q", "-m", "Top")
+		self.git(self.clone, "config", "branch.top.lfrStack", "below top")
+
+		self.below = os.path.join(self.root, "worktrees", "wt-below", "portal")
+
+		self.git(self.clone, "worktree", "add", "-q", self.below, "below")
+
+		self.bundle = os.path.join(self.root, "worktrees", "wt-below", "bundles")
+		self.stamp = os.path.join(self.bundle, ".lfr-build-head")
+		self.jar = os.path.join(self.bundle, "osgi", "modules", "com.liferay.foo.service.jar")
+
+		write(self.stamp, "commit=%s\nclean=1\ncopied_from=/master/bundle\n" % self.build)
+		write(self.jar, "jar")
+
+		# The times of the deploy are in the future, so that each git operation of a test
+		# comes after them (git_at), as in a real worktree.
+		self.t0 = int(time.time()) + 1000
+
+		self.age(self.stamp, self.t0)
+		self.age(self.foo(), self.t0 + 100)
+		self.age(self.jar, self.t0 + 200)
+
+	def age(self, path, when):
+		os.utime(path, (when, when))
+
+	def foo(self):
+		return os.path.join(self.below, self.MODULE, "src/main/java/Foo.java")
+
+	def git_at(self, when, repo, *args):
+		"""Run git with the reflog and commit time when."""
+
+		subprocess.run(
+			["git", "-C", repo, *args], capture_output=True, check=True,
+			env={
+				**self.env(), "GIT_COMMITTER_DATE": "%d +0000" % when,
+				"PATH": "/usr/bin:/bin"},
+			text=True)
+
+	def commit(self, repo, path, text, when=None):
+		write(os.path.join(repo, self.MODULE, path), text)
+		self.git(repo, "add", "-A")
+		self.git_at(when or int(time.time()), repo, "commit", "-q", "-m", "Change " + path)
+
+	def check(self):
+		return self.bash('_lfrWorktreeStackSource "%s"' % self.clone)
+
+	def head_below(self):
+		return self.git(self.clone, "rev-parse", "below")
+
+	def test_accepts_the_bundle_that_holds_the_branch_below(self):
+		result = self.check()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual("%s\t%s\n" % (self.below, self.head_below()), result.stdout)
+
+	def test_a_branch_with_no_stack_returns_2(self):
+		self.git(self.clone, "config", "--unset", "branch.top.lfrStack")
+
+		result = self.check()
+
+		self.assertEqual(2, result.returncode)
+		self.assertEqual("", result.stderr)
+
+	def test_the_lowest_branch_of_a_stack_returns_2(self):
+		self.git(self.clone, "config", "branch.top.lfrStack", "top below")
+
+		self.assertEqual(2, self.check().returncode)
+
+	def test_refuses_a_module_that_is_not_deployed_after_its_change(self):
+		self.age(self.jar, time.time() - 250)
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("%s is not deployed after the change of Foo.java" % self.MODULE, result.stderr)
+
+	def test_refuses_a_module_with_no_jar(self):
+		os.remove(self.jar)
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("%s is not deployed in its bundle" % self.MODULE, result.stderr)
+
+	def test_accepts_a_file_that_git_wrote_again_with_the_same_content(self):
+		self.git_at(self.t0 + 300, self.below, "checkout", "-q", "--detach")
+		self.git_at(self.t0 + 300, self.below, "checkout", "-q", "below")
+		self.age(self.foo(), self.t0 + 301)
+
+		result = self.check()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+	def test_refuses_a_change_committed_after_the_deploy(self):
+		self.commit(self.below, "src/main/java/Foo.java", "class Foo { int b; }\n", self.t0 + 300)
+		self.age(self.foo(), self.t0 + 300)
+		self.git(self.clone, "rebase", "-q", "below", "top")
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("not deployed after the change of Foo.java", result.stderr)
+
+	def test_a_test_file_needs_no_deploy(self):
+		self.commit(self.below, "src/test/java/FooTest.java", "class FooTest { int b; }\n")
+		self.git(self.clone, "rebase", "-q", "below", "top")
+
+		result = self.check()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+	def test_refuses_a_jar_of_another_module(self):
+		other = os.path.join(self.bundle, "osgi", "modules", "com.liferay.other.jar")
+
+		write(other, "jar")
+		self.age(other, self.t0 + 200)
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("but no module of the branch: %s/osgi/modules/com.liferay.other.jar" % self.bundle, result.stderr)
+
+	def test_ignores_the_test_jars_of_a_start_with_t(self):
+		for folder in ("test", "modules"):
+			path = os.path.join(self.bundle, "osgi", folder, "com.liferay.x.test.util.jar")
+
+			write(path, "test jar")
+			self.age(path, self.t0 + 200)
+
+		result = self.check()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+	def test_refuses_local_changes_in_a_deployed_module(self):
+		write(os.path.join(self.below, self.MODULE, "src/main/java/Foo.java"), "class Foo { int c; }\n")
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("local changes in deployed modules: %s" % self.MODULE, result.stderr)
+
+	def test_refuses_a_branch_that_does_not_contain_the_head_below(self):
+		self.commit(self.below, "src/test/java/FooTest.java", "class FooTest { int b; }\n")
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("does not contain its head %s; run lfrGitRebaseStack first" % self.head_below()[:13], result.stderr)
+
+	def test_refuses_a_base_newer_than_the_build(self):
+		write(self.stamp, "commit=%s\nclean=1\n" % self.git(self.clone, "rev-parse", "master~1"))
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("its base %s is newer than the build" % self.build[:13], result.stderr)
+
+	def test_refuses_a_build_with_local_changes(self):
+		write(self.stamp, "commit=%s\nclean=0\n" % self.build)
+		self.age(self.stamp, self.t0)
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("ran on a tree with local changes", result.stderr)
+
+	def test_refuses_a_branch_below_that_master_has(self):
+		self.git(self.clone, "branch", "-f", "master", "below")
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("master has each commit of the branch; copy the master build", result.stderr)
+
+	def test_refuses_a_git_operation_under_way(self):
+		os.makedirs(self.git(self.below, "rev-parse", "--git-path", "rebase-merge"))
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("a git operation is under way", result.stderr)
+
+	def test_refuses_a_branch_below_with_no_worktree(self):
+		self.git(self.clone, "worktree", "remove", "--force", self.below)
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("the branch below, below, has no worktree", result.stderr)
+
+	def copy_bundle(self, *args):
+		write(
+			os.path.join(self.below, ".gradle", "gradle.properties"),
+			"liferay.home=%s\nsystemProp.maven.repo.local=%s/.m2\n" % (self.bundle, self.below))
+
+		return self.bash("lfrWorktreeCopyBundle -y %s" % " ".join(args))
+
+	def test_copy_bundle_takes_the_bundle_of_the_branch_below(self):
+		result = self.copy_bundle()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("Source : %s (the bundle of the branch below, at %s)" % (
+			self.below, self.head_below()[:13]), result.stdout)
+		self.assertTrue(any(
+			line.startswith("rsync ") and (self.bundle + "/ ") in line for line in self.log()))
+		self.assertIn(
+			"stack_head=%s\n" % self.head_below(),
+			read(os.path.join(self.source_bundle, ".lfr-build-head")))
+		self.assertIn("the branch changes no deployed module", result.stderr)
+
+	def test_copy_bundle_says_why_it_does_not_take_the_bundle_below(self):
+		os.remove(self.jar)
+
+		result = self.copy_bundle()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("is not deployed in its bundle", result.stderr)
+		self.assertIn("the bundle of the branch below does not fit; copy the master build", result.stderr)
+
+	def test_copy_bundle_from_the_worktree_below_refuses_a_bundle_that_does_not_fit(self):
+		os.remove(self.jar)
+
+		result = self.copy_bundle("--from=%s" % self.below)
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("is not a source clone, and not a worktree of the branch below whose bundle fits", result.stderr)
+		self.assertFalse(any(line.startswith("rsync ") for line in self.log()))
 
 
 class NotTestedTest(unittest.TestCase):
