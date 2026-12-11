@@ -29,10 +29,10 @@ _lfrPullsTriageHelp() {
 
 		The plan reads GitHub, Jira, and the master clone, and writes nothing.
 		Then it shows each planned pull with its link and the proposed
-		reviewer, and asks "Accept? [Y/s/<login>]". If 2 or more reviewers
+		reviewer, and asks "Accept? [y/s/<login>]". If 2 or more reviewers
 		can take the pull, it lists the best candidates with their score
 		(lower is better), the proposed one first, and asks for a number:
-		  Enter, y  accept the proposed reviewer
+		  y         accept the proposed reviewer (Enter alone is not an answer)
 		  <number>  select that candidate
 		  s, n      skip: do not assign this pull
 		  <login>   assign this reviewer instead
@@ -98,7 +98,7 @@ _lfrPullsTriage() {
 	fi
 
 	echo
-	echo "Accept the proposed reviewer of each pull. Enter or y accepts it, s skips the"
+	echo "Accept the proposed reviewer of each pull. y or 1 accepts it, s skips the"
 	echo "pull, a number selects another candidate, and a login assigns that person."
 
 	local -a applyArgs=() mine=()
@@ -130,9 +130,9 @@ _lfrPullsTriage() {
 		# the check of the plan after all the pulls.
 		while true; do
 			if [ "${#logins[@]}" -ge 2 ]; then
-				read -r -p "  Choose [1-${#logins[@]}/s/<login>] (Enter = 1): " answer < /dev/tty
+				read -r -p "  Choose [1-${#logins[@]}/s/<login>]: " answer < /dev/tty
 			else
-				read -r -p "  Accept? [Y/s/<login>] (s = skip) " answer < /dev/tty
+				read -r -p "  Accept? [y/s/<login>] (s = skip) " answer < /dev/tty
 			fi
 
 			choice="${answer}"
@@ -148,7 +148,8 @@ _lfrPullsTriage() {
 			fi
 
 			case "${choice}" in
-			"" | y | Y | s | S | skip | n | N | "${reviewer}") break ;;
+			"") echo "  Type an answer. Enter alone is not an answer."; continue ;;
+			y | Y | s | S | skip | n | N | "${reviewer}") break ;;
 			esac
 
 			if [ "${#known[@]}" -eq 0 ] || printf '%s\n' "${known[@]}" | command grep -qxF -- "${choice}"; then
@@ -159,7 +160,7 @@ _lfrPullsTriage() {
 		done
 
 		case "${choice}" in
-		"" | y | Y | "${reviewer}") kept=$((kept + 1)); choice="${reviewer}" ;;
+		y | Y | "${reviewer}") kept=$((kept + 1)); choice="${reviewer}" ;;
 		s | S | skip | n | N) applyArgs+=(--skip "${number}"); echo "  skipped"; continue ;;
 		*) applyArgs+=(--reviewer "${number}=${choice}"); kept=$((kept + 1)) ;;
 		esac
