@@ -10,7 +10,7 @@ one without manually editing `server.xml` or hunting for a free port.
 | File | Purpose |
 |---|---|
 | `start-liferay.sh` | Launches a bundle with auto-port selection. Rewrites `tomcat/conf/server.xml` in place when the resolved ports differ from what the file holds, after backing it up. |
-| `lfr-bundle.sh` | Defines `lfrBundles` (alias `lfrb`): toggles a bundle (start if stopped, stop if running) via a picker or by name, plus `status`, `stop-all`, `cd` (jump to a bundle without starting it), and `upgrade` (run its database upgrade tool). `lfrRunBundle` / `lfrrb` remain as back-compat aliases. |
+| `lfr-bundle.sh` | Defines `lfrBundles` (alias `lfrb`): toggles a bundle (start if stopped, stop if running) via a picker or by name, plus `status`, `stop-all`, `cd` (jump to a bundle without starting it), and `upgrade` (run its database upgrade tool). `lfrRunBundle` / `lfrrb` remain as back-compat aliases. Also defines `lfrBundlesLog` (aliases `lfrBundleLog`, `lfrbl`): follow the newest liferay log of a bundle. |
 | `com.liferay.portal.search.elasticsearch7.configuration.ElasticsearchConfiguration.config` | Embedded-Elasticsearch configuration for ES7-era bundles. Regenerated into the bundle's `osgi/configs/` directory on every run (with a per-instance transport port), so search works out of the box without an external Elasticsearch server. |
 | `com.liferay.portal.search.elasticsearch8.configuration.ElasticsearchConfiguration.config` | Same, for ES8-era bundles. The launcher picks the right one based on the bundle's Elasticsearch sidecar version. |
 | `start-liferay.conf` | Machine-specific config (bundle roots and JDK paths). Gitignored - yours alone. |

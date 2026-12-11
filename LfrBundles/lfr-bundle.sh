@@ -12,6 +12,9 @@
 #   lfrBundles upgrade [<bundle>]        run the bundle's database upgrade tool
 #   lfrBundles wait <bundle>             wait until a starting bundle is ready
 #
+# It also defines lfrBundlesLog (aliases lfrBundleLog and lfrbl):
+#   lfrBundlesLog [<bundle>] [-n N]      follow the newest liferay log of a bundle
+#
 # A running bundle is a java process started by `catalina.sh run`, so it carries
 # -Dcatalina.base=<bundle>/tomcat-x.y.z; that is how we find them. Ports come
 # from ss, so auto-picked ports show their real value. A bundle cannot run twice
