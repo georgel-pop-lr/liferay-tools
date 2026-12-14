@@ -69,7 +69,8 @@ _lfrCodeViewHelp() {
 		screen, in the order of use. The file view shows the whole path of the
 		file on top. The arrows drive the whole thing:
 
-		  in the list   up/down move    right or enter view    left or esc quit
+		  in the list   up/down move    right or enter view
+		                q quit (in an empty search input), or ctrl-c
 		  in a diff     left or b back to the list    q quit
 		                v edit the file of the top line of the screen, at
 		                that line (a header line opens the first change of
@@ -670,17 +671,20 @@ _lfrCodeViewMainPick() {
 
 	# Enter and right do nothing when no row matches, so the list stays. The list
 	# comes from the reload (--disabled), and there accept-non-empty still exits.
+	# Only q in an empty search input and ctrl-c quit: left moves in the input,
+	# and esc does nothing, as esc also ends the highlight of a double-click.
 	local -a fzfArgs=(
 		--ansi
 		--bind='enter:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept'
 		--bind='right:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept'
-		--bind='left:abort'
+		--bind='q:transform:[ -z "${FZF_QUERY}" ] && echo abort || echo "put(q)"'
+		--bind='esc:ignore'
 		--bind="change:first+reload(sh ${dir}/list {q})"
 		--border=sharp
 		--cycle
 		--delimiter=$'\t'
 		--disabled
-		--footer=$'type: the commits, from 3 letters also the files\nup down move   right view   left quit\nin a view: b back   v edit   q quit'
+		--footer=$'type: the commits, from 3 letters also the files\nup down move   right view   q (empty input) or ctrl-c quit\nin a view: b back   v edit   q quit'
 		--height="${height}"
 		--no-sort
 		--preview="${preview}"

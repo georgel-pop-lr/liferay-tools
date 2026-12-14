@@ -488,6 +488,10 @@ class MainPickTest(LfrCodeViewTestCase):
 			'--bind=enter:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept', args)
 		self.assertIn(
 			'--bind=right:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept', args)
+		self.assertIn(
+			'--bind=q:transform:[ -z "${FZF_QUERY}" ] && echo abort || echo "put(q)"', args)
+		self.assertIn("--bind=esc:ignore", args)
+		self.assertFalse([arg for arg in args if "left:abort" in arg], args)
 		self.assertIn("--no-sort", args)
 		self.assertTrue(
 			any(arg.startswith("--bind=change:first+reload(sh ") for arg in args), args)

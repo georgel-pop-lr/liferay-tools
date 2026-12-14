@@ -93,7 +93,7 @@ only the keys that fit the width of the screen, in the order of use (`b`, `v`,
 
 | Where | Toolbar | Keys |
 | --- | --- | --- |
-| the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `←` or `esc` quit |
+| the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `q` in an empty search input or `ctrl-c` quit (`←` moves in the input, and `esc` does nothing, as it also ends a highlight) |
 | a diff | the bottom line of the view | `←` or `b` back to the list, `v` edit the file of the top line of the screen at that line (a header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit), a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` `N` next and previous match, `q` quit |
 
 The arrows drive the whole thing (right goes in, left comes back out) and the
