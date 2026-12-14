@@ -387,6 +387,7 @@ _lfrWorktreeCopyBundle() {
 		--include=/data/ --include='/data/license/***' --exclude='/data/*' \
 		--exclude=/deploy/ --exclude=/elasticsearch-sidecar/ --exclude=/glowroot/data/ \
 		--exclude=/logs/ --exclude=/osgi/state/ --exclude=/reports/ \
+		--exclude=/.lfr-deploy-head --exclude=/.lfr-deploy-orig/ \
 		--exclude='/tomcat-*/logs/' --exclude='/tomcat-*/temp/' --exclude='/tomcat-*/work/' \
 		--exclude='/*.bak*' --exclude='/*.log' --exclude='/*.zip' \
 		--exclude='/portal-ext.properties*' --exclude=/portal-setup-wizard.properties \
@@ -422,6 +423,12 @@ _lfrWorktreeCopyBundle() {
 	) | _lfrStep "Copy the build state of ${src}" rsync -rlpD --files-from=- "${src}/" "${dir}/" || return 1
 
 	printf 'copied_from=%s\n' "${src_bundle}" >>"${dst_bundle}/${_LFR_BUILD_STAMP}"
+
+	# The copy holds no deploy of this worktree: its deploy log starts again.
+	if declare -F _lfrDeployHeadReset >/dev/null; then
+		_lfrDeployHeadReset "${dst_bundle}"
+		_lfrDeployHeadInstall "${dir}" >/dev/null
+	fi
 
 	echo "lfrWorktree: copied the bundle ($(du -sh "${dst_bundle}" 2>/dev/null | cut -f1)) and the build state of ${src}" >&2
 

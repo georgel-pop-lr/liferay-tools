@@ -9,6 +9,8 @@ Build helpers for Liferay repos. Loaded as shell functions via the root
 | --- | --- | --- |
 | `lfrAntAll [--force] [--no-clear] [--no-precheck] [ant args]` | `lfraa` | Run `ant all` in the current repo, with guards against a running server, a shared target bundle, a concurrent build, and a compile error in a changed module. |
 | `lfrAntAllPrecheck [-n]` | | Build only the modules the branch changes, the same check that `lfrAntAll` runs first. `-n` prints the Gradle tasks. |
+| `lfrDeployHead [install [repo...]]` | | Show the build commit of this bundle and each deploy after it. `install` puts the deploy hooks in. |
+| `lfrUndeploy [-n] <module\|jar>...` | | Put the jar of the build back for each deployed module or jar. |
 
 `lfrAntAll` guards a full build four ways:
 
@@ -73,6 +75,45 @@ before the build, so a failed build leaves no stamp.
 bundle into a worktree (see `LfrRepos/README.md`). A deploy into the bundle
 after the stamp, or an install into the `.m2` of the clone, makes the stamp not
 valid, because the bundle no longer holds only that commit.
+
+## The deploy log
+
+The build stamp names only the build commit. A deploy after the build writes
+over a jar of the build, so two hooks record each deploy into a bundle that has
+a stamp:
+
+- Gradle: `lfr-deploy-head.gradle`, copied into `<repo>/.gradle/init.d`. The
+  Liferay `gradlew` uses `<repo>/.gradle` as its Gradle home, so
+  `~/.gradle/init.d` does not apply. It acts on each `deploy` task of type
+  `Copy`.
+- Ant: `ant-deploy-head/LfrDeployHeadListener.java`, built into
+  `~/.ant/lib/lfr-deploy-head.jar`. A line in `~/.antrc` adds it with `-lib`
+  and `-listener`. It acts on the `deploy` target of the portal core, which
+  copies `${jar.file}.jar` into `${deploy.dir}`.
+
+Before the first deploy of a jar, each hook saves the jar of the build in
+`<bundle>/.lfr-deploy-orig/<path in the bundle>`, or writes `<path>.absent` if
+the build had no such jar. After the deploy, it adds a line to
+`<bundle>/.lfr-deploy-head` for each changed jar:
+
+```
+<HEAD> <clean|dirty> <time> <module> <path in the bundle>
+```
+
+`dirty` means that the module had changes that were not committed. The hooks
+never write into `.lfr-build-head`, because a copy checks that no jar is newer
+than the stamp. A failure in a hook never fails the build. A bundle with no
+stamp gets nothing.
+
+`lfrDeployHead` shows the log. `lfrUndeploy <module|jar>` puts the saved jar
+back with its old time, or deletes the jar if the build had none, and removes
+its lines from the log. For a deploy from before the hooks, it takes the jar
+from the bundle in `copied_from=`, but only if that bundle still holds the same
+build. A running bundle picks up a module jar. A core jar needs a restart.
+
+`lfrAntAll` and the bundle copy of `lfrWorktree` and `lfrWorktreeCopyBundle`
+install the hooks and start the log again. To install them in a repo now, run
+`lfrDeployHead install <repo>`.
 
 ## A clean terminal for each build
 

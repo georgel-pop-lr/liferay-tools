@@ -1,0 +1,152 @@
+// Managed by lfrTools (LfrBuild/lfr-deploy-head.gradle). Installed into
+// <repo>/.gradle/init.d by _lfrDeployHeadInstall. Do not edit the copy.
+//
+// Each deploy task of a module records what it wrote into a bundle that has a
+// build stamp (.lfr-build-head):
+//
+// - Before the first deploy of a jar, it saves the jar of the build in
+//   <bundle>/.lfr-deploy-orig/<path in the bundle>. If the bundle had no such
+//   jar, it writes <path>.absent there. lfrUndeploy puts the saved jar back.
+// - After the deploy, it adds one line for each changed file to
+//   <bundle>/.lfr-deploy-head:
+//   <HEAD> <clean|dirty> <time> <module> <path in the bundle>
+//
+// A failure here never fails the build.
+
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+def lfrBundleOf = { File dir ->
+	File d = dir
+
+	while (d != null) {
+		if (new File(d, '.lfr-build-head').isFile()) {
+			return d
+		}
+
+		d = d.parentFile
+	}
+
+	return null
+}
+
+def lfrGit = { File dir, List<String> args ->
+	try {
+		def process = (['git', '-C', dir.path] + args).execute()
+
+		def out = process.text.trim()
+
+		process.waitFor()
+
+		return (process.exitValue() == 0) ? out : null
+	}
+	catch (Exception e) {
+		return null
+	}
+}
+
+def lfrSnapshot = { File dir ->
+	def files = [:]
+
+	dir.listFiles()?.each { f ->
+		if (f.isFile()) {
+			files[f.name] = [f.lastModified(), f.length()]
+		}
+	}
+
+	return files
+}
+
+gradle.allprojects { project ->
+	project.tasks.configureEach { task ->
+		if ((task.name != 'deploy') || !(task instanceof Copy)) {
+			return
+		}
+
+		def before = [:]
+
+		task.doFirst {
+			try {
+				File destinationDir = task.destinationDir
+				File bundle = lfrBundleOf(destinationDir)
+
+				if (bundle == null) {
+					return
+				}
+
+				before.clear()
+				before.putAll(lfrSnapshot(destinationDir))
+
+				def name = null
+
+				try {
+					name = project.liferay.deployedFileNameClosure.call(project.tasks.getByName('jar'))
+				}
+				catch (Exception e) {
+				}
+
+				if (name == null) {
+					return
+				}
+
+				File target = new File(destinationDir, name)
+				String path = bundle.toPath().relativize(target.toPath()).toString()
+				File orig = new File(bundle, '.lfr-deploy-orig/' + path)
+				File absent = new File(bundle, '.lfr-deploy-orig/' + path + '.absent')
+
+				if (orig.exists() || absent.exists()) {
+					return
+				}
+
+				orig.parentFile.mkdirs()
+
+				if (target.isFile()) {
+					Files.copy(target.toPath(), orig.toPath(), StandardCopyOption.COPY_ATTRIBUTES)
+				}
+				else {
+					absent.createNewFile()
+				}
+			}
+			catch (Exception e) {
+				task.logger.warn('lfr-deploy-head: ' + e)
+			}
+		}
+
+		task.doLast {
+			try {
+				File destinationDir = task.destinationDir
+				File bundle = lfrBundleOf(destinationDir)
+
+				if (bundle == null) {
+					return
+				}
+
+				def head = lfrGit(project.projectDir, ['rev-parse', 'HEAD']) ?: 'unknown'
+				def status = lfrGit(project.projectDir, ['status', '--porcelain', '--', '.'])
+				def state = (status == null) ? 'unknown' : (status.isEmpty() ? 'clean' : 'dirty')
+				def root = lfrGit(project.projectDir, ['rev-parse', '--show-toplevel'])
+				def module = (root == null) ? project.projectDir.path : new File(root).toPath().relativize(project.projectDir.toPath()).toString()
+				def time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+
+				def lines = []
+
+				lfrSnapshot(destinationDir).each { name, value ->
+					if (before[name] != value) {
+						String path = bundle.toPath().relativize(new File(destinationDir, name).toPath()).toString()
+
+						lines << "${head} ${state} ${time} ${module} ${path}\n"
+					}
+				}
+
+				if (!lines.isEmpty()) {
+					new File(bundle, '.lfr-deploy-head') << lines.join('')
+				}
+			}
+			catch (Exception e) {
+				task.logger.warn('lfr-deploy-head: ' + e)
+			}
+		}
+	}
+}

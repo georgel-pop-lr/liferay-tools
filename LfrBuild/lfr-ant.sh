@@ -569,6 +569,10 @@ _lfrAntStampBuild() {
 
 	rm -f "${stamp}"
 
+	# The build replaces each deployed jar, so the deploy log starts again.
+	declare -F _lfrDeployHeadReset >/dev/null && _lfrDeployHeadReset "${bundle}"
+	declare -F _lfrDeployHeadInstall >/dev/null && _lfrDeployHeadInstall >/dev/null
+
 	head="$(git rev-parse HEAD 2>/dev/null)"
 	branch="$(git branch --show-current 2>/dev/null)"
 
