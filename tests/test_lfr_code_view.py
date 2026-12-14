@@ -484,6 +484,7 @@ class MainPickTest(LfrCodeViewTestCase):
 
 		self.assertIn("--cycle", args)
 		self.assertIn("--disabled", args)
+		self.assertTrue(any(arg.startswith("--bind=click-footer:") for arg in args))
 		self.assertIn(
 			'--bind=enter:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept', args)
 		self.assertIn(
@@ -572,6 +573,7 @@ class OptionsTest(LfrCodeViewTestCase):
 
 		self.assertIn("--query=Fo", args)
 		self.assertIn("--cycle", args)
+		self.assertTrue(any(arg.startswith("--bind=click-footer:") for arg in args))
 		self.assertIn(
 			"--bind=enter:accept-non-empty,right:accept-non-empty,left:abort", args)
 		self.assertEqual("sub/Foo.java\n", read(os.path.join(self.root, "fzf.input")))
@@ -609,6 +611,40 @@ class EditorTest(LfrCodeViewTestCase):
 	def test_another_editor_stays_as_it_is(self):
 		self.assertEqual("vim", self.editor(EDITOR="vim"))
 		self.assertEqual("code -w", self.editor(EDITOR="nano", VISUAL="code -w"))
+
+
+class FooterClickTest(LfrCodeViewTestCase):
+
+	def click(self, word, count="3"):
+		# fzf runs the action of the bind after "transform:" in a shell, with the
+		# clicked word and the number of rows in the environment.
+		bind = subprocess.run(
+			["bash", "-c", PRELUDE + "_lfrCodeViewFooterClick"],
+			capture_output=True, cwd=self.repo, env=self.env(), text=True,
+			timeout=60).stdout.rstrip("\n")
+
+		self.assertTrue(bind.startswith("click-footer:transform:"), bind)
+
+		env = self.env()
+		env.update({"FZF_CLICK_FOOTER_WORD": word, "FZF_MATCH_COUNT": count})
+
+		return subprocess.run(
+			["bash", "-c", bind[len("click-footer:transform:"):]],
+			capture_output=True, env=env, text=True, timeout=60).stdout.strip()
+
+	def test_a_button_does_what_its_key_does(self):
+		self.assertEqual("up", self.click("↑"))
+		self.assertEqual("up", self.click("up"))
+		self.assertEqual("down", self.click("down"))
+		self.assertEqual("accept", self.click("→|enter"))
+		self.assertEqual("accept", self.click("view"))
+		self.assertEqual("abort", self.click("q|ctrl-c"))
+		self.assertEqual("abort", self.click("←|esc"))
+
+	def test_view_does_nothing_with_no_row_and_other_words_do_nothing(self):
+		self.assertEqual("", self.click("view", "0"))
+		self.assertEqual("", self.click("type"))
+		self.assertEqual("", self.click(""))
 
 
 class PromptTest(LfrCodeViewTestCase):

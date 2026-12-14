@@ -88,6 +88,7 @@ only the keys that fit the width of the screen, in the order of use (`b`, `v`,
 `q` first). The width is read when the view opens.
 
 The keys of the lists (their footers and the more row) show the same buttons.
+A click on a button of a footer does what its key does (`fzf` `click-footer`).
 Each key shows as two buttons, as in the tmux bar: the keys on yellow, such as
 `esc|b`, then the label on grey, such as `back` (`less -R` shows the colors of
 the prompt).

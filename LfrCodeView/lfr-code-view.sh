@@ -252,6 +252,13 @@ _lfrCodeViewButtons() {
 	printf '%s\n' "${buttons}"
 }
 
+# Echo the --bind of fzf that makes the buttons of a footer work: a click on a
+# key or its label does what the key does. The other words of a footer do
+# nothing.
+_lfrCodeViewFooterClick() {
+	printf '%s\n' 'click-footer:transform:case "${FZF_CLICK_FOOTER_WORD}" in "↑"|up) echo up ;; "↓"|down) echo down ;; "→|enter"|view) [ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept ;; "←|esc"|"q|ctrl-c"|quit) echo abort ;; esac'
+}
+
 # Echo the prompt of less for a view: the percent, then each key of $@ that
 # fits the width of the screen, in that order. Each argument is "keys label",
 # such as "esc|b back", drawn by _lfrCodeViewButtons.
@@ -531,7 +538,8 @@ _lfrCodeViewFilePick() {
 		--cycle
 		--exact
 		--exit-0
-		--footer="type a part of the path"$'\n'"$(_lfrCodeViewButtons '↑|↓ move' '→|enter view' '←|esc quit')"
+		--bind="$(_lfrCodeViewFooterClick)"
+		--footer="type a part of the path"$'\n'"$(_lfrCodeViewButtons '↑ up' '↓ down' '→|enter view' '←|esc quit')"
 		--height=40%
 		--preview="${preview}"
 		--preview-window='right,60%,wrap'
@@ -725,7 +733,8 @@ _lfrCodeViewMainPick() {
 		--cycle
 		--delimiter=$'\t'
 		--disabled
-		--footer="type: the commits, from 3 letters also the files"$'\n'"$(_lfrCodeViewButtons '↑|↓ move' '→|enter view' 'q|ctrl-c quit')"$'\n'"in a view: $(_lfrCodeViewButtons 'esc|b back' 'v edit' 'q quit')"
+		--bind="$(_lfrCodeViewFooterClick)"
+		--footer="type: the commits, from 3 letters also the files"$'\n'"$(_lfrCodeViewButtons '↑ up' '↓ down' '→|enter view' 'q|ctrl-c quit')"
 		--height="${height}"
 		--no-sort
 		--preview="${preview}"
