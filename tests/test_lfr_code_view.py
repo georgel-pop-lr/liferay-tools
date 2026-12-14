@@ -1,0 +1,759 @@
+#!/usr/bin/env python3
+"""Tests of LfrCodeView/lfr-code-view.sh, on a fake git repo only.
+
+Each test makes a small git repo in a temporary folder and runs the shell
+functions in a subprocess, with a fake HOME and TMPDIR in that folder. A stub
+fzf writes its arguments and its input to a log, so no picker waits for a key.
+Two tests start a real less in a pseudo terminal and press v, so they prove the
+lesskey bindings inside less.
+
+The tests prove that:
+
+- _lfrCodeViewSpec splits path, path:10, path:10:15, and path:10-15.
+- The numbers awk marks the lines of the range, and only them.
+- _lfrCodeViewKeys writes the bindings of b, v, and o, and refuses a pager
+  that is not less.
+- The diff map gives the file and the new line for an added, a context, and a
+  removed line, and the first hunk for a header line.
+- The diff edit script opens the editor on that file and line, and tells when
+  there is no file.
+- The search input lists the 5 best files from 3 characters, then a more row
+  that shows 50 more, on top of the entries, with the name first, and filters the entries by the query.
+- _lfrCodeViewEntryFiles lists the files of a commit, a range, and the local
+  changes that still exist.
+- An argument of lfrCodeView is a file, and a path that exists opens at once at
+  its lines.
+- The diff view returns 0 on b, 3 on o, and 1 on q, and opens the diff as a
+  file.
+- The keys of a view are on the bottom line, after the percent, and only the
+  keys that fit the width of the screen. The file view shows the whole path on
+  top, folded to rows of the width (less --header).
+- In a real less, v in a diff and v in a file run the editor at the line, also
+  with the path on top, and the file view shows the edit after it.
+
+Run: python3 /media/georgelpop/Data/liferay/repos/lfrTools/tests/test_lfr_code_view.py
+"""
+
+import fcntl
+import os
+import pty
+import select
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+import unittest
+
+sys.dont_write_bytecode = True
+
+LFRTOOLS = (
+	os.environ.get("LFRTOOLS_DIR") or "/media/georgelpop/Data/liferay/repos/lfrTools")
+
+# A git hook gives GIT_DIR and GIT_INDEX_FILE of its own repo.
+for _name in list(os.environ):
+	if _name.startswith("GIT_"):
+		del os.environ[_name]
+
+PRELUDE = r"""
+. "${LFRTOOLS}/LfrCommon/lfr-term.sh" || exit 98
+. "${LFRTOOLS}/LfrCommon/lfr-repo-list.sh" || exit 98
+. "${LFRTOOLS}/LfrCodeView/lfr-code-view.sh" || exit 98
+case "${TMPDIR}" in
+"${LFR_TEST_ROOT}"/*) ;;
+*) echo "UNSAFE TMPDIR ${TMPDIR}" >&2; exit 99 ;;
+esac
+"""
+
+# The stub fzf logs its arguments, one in each line, and its input, then
+# exits as Esc does.
+FZF_STUB = """#!/bin/bash
+printf '%s\\n' "$@" >"${FAKE_FZF_ARGS}"
+cat >"${FAKE_FZF_INPUT}"
+exit 130
+"""
+
+# The stub less answers the version check and logs the rest. It exits with
+# FAKE_LESS_EXIT, as the quit key of the lesskey file would.
+LESS_STUB = """#!/bin/bash
+if [ "${1}" = "--version" ]; then
+	echo "less 668 (stub)"
+	exit 0
+fi
+{
+	printf 'ARG %s\\n' "$@"
+	printf 'LESSKEYIN %s\\n' "${LESSKEYIN}"
+	printf 'LESSOPEN %s\\n' "${LESSOPEN}"
+	printf 'EDITOR %s\\n' "${LFR_CODE_VIEW_EDITOR}"
+	printf 'EDIT %s\\n' "${LFR_CODE_VIEW_EDIT}"
+	printf 'MAP %s\\n' "${LFR_CODE_VIEW_MAP}"
+	printf 'TOP %s\\n' "${LFR_CODE_VIEW_TOP}"
+	for last; do :; done
+	[ -f "${last}" ] && printf 'DIFFLINES %s\\n' "$(wc -l <"${last}")"
+	[ -f "${last}" ] && cp "${last}" "${FAKE_LESS_LOG}.file"
+} >"${FAKE_LESS_LOG}"
+exit "${FAKE_LESS_EXIT:-0}"
+"""
+
+EDITOR_STUB = """#!/bin/sh
+echo "$@" >"${FAKE_EDITOR_LOG}"
+"""
+
+ESC = "\033"
+
+
+def write(path, text=""):
+	os.makedirs(os.path.dirname(path), exist_ok=True)
+
+	with open(path, "w", encoding="utf-8") as file:
+		file.write(text)
+
+
+def read(path):
+	with open(path, encoding="utf-8") as file:
+		return file.read()
+
+
+class LfrCodeViewTestCase(unittest.TestCase):
+	"""A temporary root with a fake HOME, the stubs, and a small git repo."""
+
+	def setUp(self):
+		self.folder = tempfile.TemporaryDirectory()
+		self.addCleanup(self.folder.cleanup)
+
+		self.root = os.path.realpath(self.folder.name)
+		self.home = os.path.join(self.root, "home")
+		self.repo = os.path.join(self.root, "repo")
+		self.stubs = os.path.join(self.root, "stubs")
+		self.tmp = os.path.join(self.root, "tmp")
+
+		for path in (self.home, self.repo, self.stubs, self.tmp):
+			os.makedirs(path)
+
+		for name, text in (
+				("fzf", FZF_STUB), ("fakeeditor", EDITOR_STUB), ("less", LESS_STUB)):
+			path = os.path.join(self.stubs, name)
+
+			write(path, text)
+			os.chmod(path, 0o755)
+
+		self.gitconfig = os.path.join(self.root, "gitconfig")
+
+		write(
+			self.gitconfig,
+			"[user]\n\tname = test\n\temail = test@example.com\n"
+			"[init]\n\tdefaultBranch = master\n"
+			"[commit]\n\tgpgsign = false\n")
+
+		self.git("init", "-q")
+
+	def env(self, stubs=True):
+		path = "/usr/bin:/bin"
+
+		if stubs:
+			path = self.stubs + ":" + path
+
+		return {
+			"EDITOR": os.path.join(self.stubs, "fakeeditor"),
+			"FAKE_EDITOR_LOG": os.path.join(self.root, "editor.log"),
+			"FAKE_FZF_ARGS": os.path.join(self.root, "fzf.args"),
+			"FAKE_FZF_INPUT": os.path.join(self.root, "fzf.input"),
+			"FAKE_LESS_LOG": os.path.join(self.root, "less.log"),
+			"GIT_CONFIG_GLOBAL": self.gitconfig,
+			"GIT_CONFIG_NOSYSTEM": "1",
+			"HOME": self.home,
+			"LANG": "C.UTF-8",
+			"LFR_TEST_ROOT": self.root,
+			"LFRTOOLS": LFRTOOLS,
+			"PATH": path,
+			"TERM": "xterm",
+			"TMPDIR": self.tmp,
+			"USER": "tester",
+		}
+
+	def bash(self, script, extra=None):
+		env = self.env()
+
+		env.update(extra or {})
+
+		return subprocess.run(
+			["bash", "-c", PRELUDE + script], capture_output=True, cwd=self.repo,
+			env=env, text=True, timeout=60)
+
+	def git(self, *args):
+		return subprocess.run(
+			["git", *args], capture_output=True, check=True, cwd=self.repo,
+			env=self.env(stubs=False), text=True).stdout
+
+	def commit(self, files, message):
+		for path, text in files.items():
+			if text is None:
+				self.git("rm", "-q", path)
+			else:
+				write(os.path.join(self.repo, path), text)
+				self.git("add", path)
+
+		self.git("commit", "-q", "-m", message)
+
+		return self.git("rev-parse", "HEAD").strip()
+
+	def lines(self, count, prefix="line"):
+		return "".join("%s %d\n" % (prefix, number) for number in range(1, count + 1))
+
+
+class SpecTest(LfrCodeViewTestCase):
+
+	def spec(self, value):
+		result = self.bash('_lfrCodeViewSpec "${SPEC}"', {"SPEC": value})
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return result.stdout.rstrip("\n").split("\t")
+
+	def test_path_only(self):
+		self.assertEqual(["Foo.java", "", ""], self.spec("Foo.java"))
+
+	def test_one_line_is_the_start_and_the_end(self):
+		self.assertEqual(["a/Foo.java", "10", "10"], self.spec("a/Foo.java:10"))
+
+	def test_range_with_a_colon_or_a_dash(self):
+		self.assertEqual(["Foo.java", "10", "15"], self.spec("Foo.java:10:15"))
+		self.assertEqual(["Foo.java", "10", "15"], self.spec("Foo.java:10-15"))
+
+	def test_trailing_colon_of_a_compiler_message(self):
+		self.assertEqual(["Foo.java", "7", "7"], self.spec("Foo.java:7:"))
+
+
+class NumbersTest(LfrCodeViewTestCase):
+
+	def test_marks_only_the_range(self):
+		write(os.path.join(self.repo, "a.txt"), self.lines(5))
+
+		result = self.bash(
+			'awk -v s=2 -v e=3 -f "$(_lfrCodeViewNumbers)" a.txt | sed "s/\\x1b\\[[0-9;]*m//g"')
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(
+			[
+				"     1  line 1", "     2> line 2", "     3> line 3", "     4  line 4",
+				"     5  line 5"],
+			result.stdout.splitlines())
+
+
+class KeysTest(LfrCodeViewTestCase):
+
+	def test_diff_keys(self):
+		result = self.bash(
+			'cat "$(_lfrCodeViewKeys diff.lesskey "v x"$\'\\n\'"o quit o"$\'\\n\')"')
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(
+			["#command", "b quit b", "\\kl quit b", "\\e[D quit b", "v x", "o quit o"],
+			result.stdout.splitlines())
+
+	def test_the_file_is_one_for_each_name(self):
+		result = self.bash("_lfrCodeViewKeys file.lesskey")
+
+		self.assertEqual(
+			os.path.join(self.tmp, "lfr-code-view.tester.file.lesskey"),
+			result.stdout.strip())
+
+	def test_refuses_another_pager(self):
+		result = self.bash("_lfrCodeViewKeys", {"PAGER": "most"})
+
+		self.assertEqual(1, result.returncode)
+		self.assertEqual("", result.stdout)
+
+
+class DiffMapTest(LfrCodeViewTestCase):
+	"""The map from a line of a colored git show to the file and its line."""
+
+	def setUp(self):
+		super().setUp()
+
+		self.commit({"a.txt": self.lines(20), "gone.txt": "x\n"}, "Base")
+		self.sha = self.commit(
+			{
+				"a.txt": self.lines(20).replace("line 10\n", "line 10\nnew A\n").replace(
+					"line 15\n", ""),
+				"b.txt": "b 1\nb 2\n",
+				"gone.txt": None,
+			},
+			"Change")
+
+		result = self.bash(
+			'_lfrCodeViewDiff "commit:${SHA}" "" >diff.txt; cp "$(_lfrCodeViewDiffMap)" map.awk',
+			{"SHA": self.sha})
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.diff = read(os.path.join(self.repo, "diff.txt"))
+		self.plain = self.bash(
+			"sed 's/\\x1b\\[[0-9;]*m//g' diff.txt").stdout.splitlines()
+
+	def at(self, text):
+		number = next(
+			index for index, line in enumerate(self.plain, 1) if line == text)
+
+		result = subprocess.run(
+			["awk", "-v", "t=%d" % number, "-f", "map.awk", "diff.txt"],
+			capture_output=True, cwd=self.repo, text=True)
+
+		return result.stdout.strip()
+
+	def test_the_diff_is_colored(self):
+		self.assertIn(ESC + "[", self.diff)
+
+	def test_header_line_maps_to_the_first_hunk(self):
+		self.assertEqual("a.txt\t8", self.at("    Change"))
+
+	def test_added_line(self):
+		self.assertEqual("a.txt\t11", self.at("+new A"))
+
+	def test_context_line(self):
+		self.assertEqual("a.txt\t10", self.at(" line 10"))
+
+	def test_removed_line_maps_to_its_place(self):
+		self.assertEqual("a.txt\t16", self.at("-line 15"))
+
+	def test_new_file(self):
+		self.assertEqual("b.txt\t2", self.at("+b 2"))
+
+	def test_deleted_file_has_no_line(self):
+		self.assertEqual("", self.at("-x"))
+
+
+class DiffEditTest(LfrCodeViewTestCase):
+
+	def run_edit(self, diff, line):
+		write(os.path.join(self.repo, "diff.txt"), diff)
+
+		return self.bash(
+			'LFR_CODE_VIEW_DIFF=diff.txt LFR_CODE_VIEW_MAP="$(_lfrCodeViewDiffMap)" '
+			'LFR_CODE_VIEW_TOP="${PWD}" LFR_CODE_VIEW_EDITOR="${EDITOR}" '
+			'sh "$(_lfrCodeViewDiffEdit)" "${LINE}" </dev/null',
+			{"LINE": str(line)})
+
+	def test_opens_the_editor_at_the_line(self):
+		write(os.path.join(self.repo, "a.txt"), self.lines(5))
+
+		result = self.run_edit(
+			"diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n"
+			"@@ -3,2 +3,3 @@\n line 3\n+line 4\n line 5\n", 6)
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(
+			"+4 " + os.path.join(self.repo, "a.txt"),
+			read(os.path.join(self.root, "editor.log")).strip())
+
+	def test_a_file_that_is_gone(self):
+		result = self.run_edit(
+			"diff --git a/x.txt b/x.txt\n--- a/x.txt\n+++ b/x.txt\n@@ -1 +1 @@\n+x\n", 5)
+
+		self.assertIn("lfrCodeView: x.txt is not in the worktree.", result.stdout)
+		self.assertFalse(os.path.exists(os.path.join(self.root, "editor.log")))
+
+	def test_no_file_at_the_line(self):
+		result = self.run_edit("just text\n", 1)
+
+		self.assertIn("lfrCodeView: no file at this line of the diff.", result.stdout)
+
+
+class MainPickTest(LfrCodeViewTestCase):
+	"""The search input: the stub fzf logs the list that fzf starts on."""
+
+	FILES = [
+		"docs/layout.md", "src/LayoutClone.java", "src/model/Layout.java",
+		"src/util/AddLayout.java", "src/util/OldLayoutHelper.java",
+		"src/zz/layout/Other.java", "src/zz/layout/Other2.java", "README.md"]
+
+	ENTRIES = (
+		"local\t" + ESC + "[38;5;117mlocal" + ESC + "[0m uncommitted\n"
+		"commit:abc\t" + ESC + "[38;5;229mabc" + ESC + "[0m Fix the Layout cache\n"
+		"commit:def\t" + ESC + "[38;5;229mdef" + ESC + "[0m Add a test")
+
+	def setUp(self):
+		super().setUp()
+
+		self.commit({path: "x\n" for path in self.FILES}, "Files")
+
+	def pick(self, query, start="", limit=""):
+		result = self.bash(
+			'_lfrCodeViewMainPick "${ENTRIES}" "${PWD}" true "${START}" "${QUERY}" "${LIMIT}"',
+			{"ENTRIES": self.ENTRIES, "LIMIT": limit, "QUERY": query, "START": start})
+
+		self.assertEqual(1, result.returncode, result.stderr)
+
+		listed = read(os.path.join(self.root, "fzf.input")).splitlines()
+		args = read(os.path.join(self.root, "fzf.args")).splitlines()
+
+		return [line.split("\t")[0] for line in listed], listed, args
+
+	def test_no_query_lists_only_the_entries(self):
+		values, _, _ = self.pick("")
+
+		self.assertEqual(["local", "commit:abc", "commit:def"], values)
+
+	def test_less_than_3_characters_lists_only_the_entries_that_match(self):
+		values, _, _ = self.pick("La")
+
+		self.assertEqual(["commit:abc"], values)
+
+	def test_the_files_come_on_top_of_the_entries_the_best_first(self):
+		values, _, _ = self.pick("Layout")
+
+		# Name starts with the query, then contains it, then only the folder (not
+		# with a capital letter here); in each group the shorter name first.
+		self.assertEqual(
+			[
+				"file:src/model/Layout.java", "file:src/LayoutClone.java",
+				"file:src/util/AddLayout.java", "file:src/util/OldLayoutHelper.java",
+				"commit:abc"],
+			values)
+
+	def test_lower_case_matches_each_case(self):
+		values, _, _ = self.pick("layout")
+
+		# 7 files match: the 5 best, then the more row, then the entries.
+		self.assertEqual(
+			[
+				"file:docs/layout.md", "file:src/model/Layout.java",
+				"file:src/LayoutClone.java", "file:src/util/AddLayout.java",
+				"file:src/util/OldLayoutHelper.java", "more:5", "commit:abc"],
+			values)
+
+	def test_the_more_row_tells_how_many_files_are_left(self):
+		_, listed, _ = self.pick("layout")
+
+		self.assertEqual(
+			"more:5\t" + ESC + "[38;5;117mmore   " + ESC + "[0m 2 more files  " +
+			ESC + "[2menter shows 50 more" + ESC + "[0m",
+			listed[5])
+
+	def test_a_bigger_limit_shows_more_files_and_starts_on_the_first_new_one(self):
+		values, _, args = self.pick("layout", "more:5", "55")
+
+		self.assertEqual(
+			[
+				"file:docs/layout.md", "file:src/model/Layout.java",
+				"file:src/LayoutClone.java", "file:src/util/AddLayout.java",
+				"file:src/util/OldLayoutHelper.java", "file:src/zz/layout/Other.java",
+				"file:src/zz/layout/Other2.java", "commit:abc"],
+			values)
+		self.assertIn("--bind=start:pos(6)", args)
+
+	def test_a_query_with_a_folder(self):
+		values, _, _ = self.pick("util/Add")
+
+		self.assertEqual(["file:src/util/AddLayout.java"], values)
+
+	def test_the_more_row_shows_50_more_and_a_new_query_shows_5_again(self):
+		write(os.path.join(self.repo, "a.txt"), "changed\n")
+
+		result = self.bash(
+			'_lfrCodeViewMainPick() {\n'
+			'	echo "PICK $4|$5|$6" >>picks.log\n'
+			'	case "$(grep -c . picks.log)" in\n'
+			'	1) printf "lay\\nmore:5\\n" ;;\n'
+			'	2) printf "lay\\nmore:55\\n" ;;\n'
+			'	3) printf "other\\nlocal\\n" ;;\n'
+			'	*) return 1 ;;\n'
+			'	esac\n'
+			'}\n'
+			'_lfrCodeViewPage() { return 0; }\n'
+			'lfrCodeView')
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(
+			[
+				"PICK local||5", "PICK more:5|lay|55", "PICK more:55|lay|105",
+				"PICK local|other|5"],
+			read(os.path.join(self.repo, "picks.log")).splitlines())
+
+	def test_a_file_shows_the_name_then_the_folder(self):
+		_, listed, _ = self.pick("AddLayout")
+
+		self.assertEqual(
+			"file:src/util/AddLayout.java\t" + ESC + "[38;5;117mfile   " + ESC +
+			"[0m AddLayout.java  " + ESC + "[2msrc/util/" + ESC + "[0m",
+			listed[0])
+
+	def test_fzf_filters_nothing_and_reloads_at_each_key(self):
+		_, _, args = self.pick("")
+
+		self.assertIn("--cycle", args)
+		self.assertIn("--disabled", args)
+		self.assertIn("--no-sort", args)
+		self.assertTrue(
+			any(arg.startswith("--bind=change:first+reload(sh ") for arg in args), args)
+
+	def test_the_cursor_goes_back_to_the_last_row(self):
+		_, _, args = self.pick("Layout", "commit:abc")
+
+		self.assertIn("--bind=start:pos(5)", args)
+		self.assertIn("--sync", args)
+
+
+class EntryFilesTest(LfrCodeViewTestCase):
+
+	def setUp(self):
+		super().setUp()
+
+		self.commit({"base.txt": "x\n", "gone.txt": "x\n"}, "Base")
+		self.git("branch", "base")
+		self.sha = self.commit({"a.txt": "a\n", "gone.txt": "y\n"}, "A")
+		self.commit({"b.txt": "b\n", "gone.txt": None}, "B")
+
+	def files(self, value):
+		result = self.bash(
+			'_lfrCodeViewEntryFiles "${VALUE}" base', {"VALUE": value})
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return sorted(result.stdout.split())
+
+	def test_commit_keeps_only_the_files_that_exist(self):
+		self.assertEqual(["a.txt"], self.files("commit:" + self.sha))
+
+	def test_range(self):
+		self.assertEqual(["a.txt", "b.txt"], self.files("range"))
+
+	def test_local_with_the_untracked_files(self):
+		write(os.path.join(self.repo, "a.txt"), "changed\n")
+		write(os.path.join(self.repo, "new.txt"), "new\n")
+
+		self.assertEqual(["a.txt", "new.txt"], self.files("local"))
+
+
+class OptionsTest(LfrCodeViewTestCase):
+
+	def setUp(self):
+		super().setUp()
+
+		os.makedirs(os.path.join(self.repo, "sub"))
+		self.commit({"sub/Foo.java": self.lines(30)}, "Files")
+
+	def test_an_argument_is_a_file(self):
+		result = self.bash(
+			'_lfrCodeViewFiles() { echo "FILES $1 $2"; }; lfrCodeView -u Foo')
+
+		self.assertEqual("FILES Foo 1", result.stdout.strip())
+
+	def test_dash_a_takes_a_ticket(self):
+		result = self.bash(
+			'_lfrCodeViewFiles() { echo FILES; }; lfrCodeView -a lpd-1 </dev/null')
+
+		self.assertNotIn("FILES", result.stdout)
+
+	def test_a_path_that_exists_opens_at_once_at_its_lines(self):
+		result = self.bash(
+			'_lfrCodeViewFilePage() { echo "PAGE $1 $2 $3 $4"; return 1; }; '
+			'cd sub && lfrCodeView Foo.java:10:15')
+
+		self.assertEqual(
+			"PAGE %s sub/Foo.java 10 15" % self.repo, result.stdout.strip())
+		self.assertFalse(os.path.exists(os.path.join(self.root, "fzf.args")))
+
+	def test_another_text_is_the_query_of_the_picker(self):
+		result = self.bash("lfrCodeView Fo:3")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		args = read(os.path.join(self.root, "fzf.args")).splitlines()
+
+		self.assertIn("--query=Fo", args)
+		self.assertIn("--cycle", args)
+		self.assertEqual("sub/Foo.java\n", read(os.path.join(self.root, "fzf.input")))
+
+
+class PromptTest(LfrCodeViewTestCase):
+
+	def prompt(self, *keys):
+		result = subprocess.run(
+			["bash", "-c", PRELUDE + '_lfrCodeViewPrompt "$@" </dev/null', "bash", *keys],
+			capture_output=True, cwd=self.repo, env=self.env(), text=True, timeout=60)
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return result.stdout.rstrip("\n")
+
+	def test_the_percent_comes_first(self):
+		self.assertEqual("?pB%pB\\%:-.   b back   q quit", self.prompt("b back", "q quit"))
+
+	def test_a_key_that_does_not_fit_is_left_out(self):
+		# Without a terminal the width is 80: the percent and 4 keys of 13
+		# characters with their gaps take 68 columns. A fifth key does not fit,
+		# but the short key after it fits.
+		keys = ["key%d %s" % (number, "x" * 8) for number in range(1, 6)]
+
+		prompt = self.prompt(*keys + ["q quit"])
+
+		self.assertEqual(
+			"?pB%pB\\%:-.   " + "   ".join(keys[:4]) + "   q quit", prompt)
+
+
+class HeaderTest(LfrCodeViewTestCase):
+
+	def test_a_long_path_folds_to_rows_of_the_width(self):
+		path = "modules/apps/" + "x" * 150 + "/Foo.java"
+
+		result = self.bash(
+			'_lfrCodeViewHeader rows.txt "${P}" </dev/null', {"P": path})
+
+		self.assertEqual("3", result.stdout.strip(), result.stderr)
+
+		rows = self.bash(
+			"sed 's/\\x1b\\[[0-9;]*m//g' rows.txt").stdout.splitlines()
+
+		# Without a terminal the width is 80, so each row has 79 characters.
+		self.assertEqual([79, 79, len(path) - 158], [len(row) for row in rows])
+		self.assertEqual(path, "".join(rows))
+
+
+class PageTest(LfrCodeViewTestCase):
+	"""The diff view and the file view, with the stub less."""
+
+	def setUp(self):
+		super().setUp()
+
+		self.sha = self.commit({"a.txt": self.lines(3)}, "A")
+
+	def page(self, code):
+		return self.bash(
+			'_lfrCodeViewPage "commit:${SHA}" ""', {"FAKE_LESS_EXIT": str(code), "SHA": self.sha})
+
+	def test_return_codes(self):
+		self.assertEqual(0, self.page(98).returncode)
+		self.assertEqual(3, self.page(111).returncode)
+		self.assertEqual(1, self.page(0).returncode)
+
+	def test_less_opens_the_diff_as_a_file_and_deletes_it_after(self):
+		self.page(98)
+
+		log = read(os.path.join(self.root, "less.log"))
+
+		self.assertIn("DIFFLINES ", log)
+		self.assertIn("TOP " + self.repo, log)
+		self.assertIn("EDITOR " + os.path.join(self.stubs, "fakeeditor"), log)
+		self.assertEqual(
+			[], [name for name in os.listdir(self.tmp) if ".diff." in name and not name.endswith("lesskey")])
+
+		keys = read(os.path.join(self.tmp, "lfr-code-view.tester.diff.lesskey"))
+
+		# The path of the script comes in the environment: in a # command less reads
+		# "." as a prompt character.
+		self.assertIn("v set-mark z\\#^Psh \"${LFR_CODE_VIEW_EDIT}\" %lt\\r'z\n", keys)
+		self.assertIn("o quit o\n", keys)
+
+	def test_the_keys_are_on_the_bottom_line(self):
+		self.page(98)
+
+		log = read(os.path.join(self.root, "less.log"))
+		diff = read(os.path.join(self.root, "less.log.file")).splitlines()
+
+		self.assertIn(
+			"ARG -P?pB%pB\\%:-.   b back   v edit   q quit   o open a file   / search   n N next\n",
+			log)
+		self.assertIn("commit " + self.sha, diff[0])
+
+	def test_file_page(self):
+		result = self.bash(
+			'_lfrCodeViewFilePage "${PWD}" a.txt 2 3', {"FAKE_LESS_EXIT": "98"})
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		log = read(os.path.join(self.root, "less.log"))
+
+		# The path takes 1 row on top, so line 2 is line 3 of less. less opens a
+		# numbered copy, so it knows the size and shows the percent.
+		self.assertIn("ARG --header=1", log)
+		self.assertIn("ARG +3g", log)
+		self.assertIn("ARG -P?pB%pB\\%:-.   b back   v edit   q quit", log)
+
+		view = read(os.path.join(self.root, "less.log.file")).splitlines()
+
+		self.assertEqual(ESC + "[7ma.txt" + ESC + "[0m", view[0])
+		self.assertIn("line 2", view[2])
+		self.assertEqual(
+			[], [name for name in os.listdir(self.tmp) if ".view." in name])
+
+		keys = read(os.path.join(self.tmp, "lfr-code-view.tester.file.lesskey"))
+
+		self.assertIn(
+			"v set-mark z\\#^P${LFR_CODE_VIEW_EDITOR} +$((%lj - 1)) "
+			"\"${LFR_CODE_VIEW_PATH}\"; sh \"${LFR_CODE_VIEW_RENDER}\"\\rR'z\n",
+			keys)
+
+
+@unittest.skipUnless(shutil.which("less"), "less is not installed")
+class RealLessTest(LfrCodeViewTestCase):
+	"""Press v in a real less, in a pseudo terminal of 100 x 30."""
+
+	def run_in_pty(self, script, keys):
+		env = self.env(stubs=False)
+
+		env["PATH"] = self.stubs + "-none:" + env["PATH"]
+		env.pop("PAGER", None)
+
+		pid, fd = pty.fork()
+
+		if pid == 0:
+			os.chdir(self.repo)
+			os.execve("/bin/bash", ["bash", "-c", PRELUDE + script], env)
+
+		fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+
+		output = b""
+
+		for key in keys:
+			output += self.drain(fd, 1.0)
+			os.write(fd, key)
+
+		output += self.drain(fd, 2.0)
+		os.waitpid(pid, 0)
+		os.close(fd)
+
+		return output.decode(errors="replace")
+
+	def drain(self, fd, seconds):
+		output = b""
+		end = time.time() + seconds
+
+		while time.time() < end:
+			ready, _, _ = select.select([fd], [], [], 0.1)
+
+			if ready:
+				try:
+					output += os.read(fd, 65536)
+				except OSError:
+					break
+
+		return output
+
+	def editor_log(self):
+		path = os.path.join(self.root, "editor.log")
+
+		return read(path).strip() if os.path.exists(path) else ""
+
+	def test_v_in_a_diff_edits_the_file_at_the_first_change(self):
+		self.commit({"a.txt": self.lines(20)}, "Base")
+		sha = self.commit(
+			{"a.txt": self.lines(20).replace("line 12\n", "line 12\nnew\n")}, "Change")
+
+		self.run_in_pty('_lfrCodeViewPage "commit:%s" ""' % sha, [b"v", b"q"])
+
+		self.assertEqual(
+			"+10 " + os.path.join(self.repo, "a.txt"), self.editor_log())
+
+	def test_v_in_a_file_edits_at_the_line(self):
+		self.commit({"a.txt": self.lines(200)}, "Base")
+
+		self.run_in_pty('_lfrCodeViewFilePage "${PWD}" a.txt 100 100', [b"v", b"q"])
+
+		# -j.25 puts the line 100 at a quarter of the screen, and %lj is that line.
+		self.assertEqual("+100 a.txt", self.editor_log())
+
+
+if __name__ == "__main__":
+	unittest.main()
