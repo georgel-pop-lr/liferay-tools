@@ -113,7 +113,8 @@ build. A running bundle picks up a module jar. A core jar needs a restart.
 
 `lfrDeployHead check [module...]` gives one state for each module. With no
 module, it takes each module that the tree changes since the build, except
-tests. It returns 0 only if each module is `current`:
+tests. On a terminal, a spinner names each slow step: the list of the modules,
+and the check of each module. It returns 0 only if each module is `current`:
 
 | State | Meaning |
 |---|---|

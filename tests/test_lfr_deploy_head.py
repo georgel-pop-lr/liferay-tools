@@ -29,6 +29,7 @@ Run: python3 /media/georgelpop/Data/liferay/repos/lfrTools/tests/test_lfr_deploy
 
 import glob
 import os
+import pty
 import shutil
 import subprocess
 import sys
@@ -386,6 +387,58 @@ class TestCheck(LfrDeployHeadTestCase):
 
 		self.assertEqual(result.returncode, 0, result.stderr)
 		self.assertEqual(f"current  {self.MODULE}  deployed at", result.stdout[:len(self.MODULE) + 22])
+
+	def test_shows_a_spinner_for_each_step_on_a_terminal(self):
+		module = os.path.join(self.repo, self.MODULE)
+
+		write(os.path.join(module, "bnd.bnd"), "Bundle-SymbolicName: com.foo.impl\n")
+		write(os.path.join(module, "build.gradle"))
+		write(os.path.join(module, ".lfrbuild-portal"))
+		self.git("add", "-A")
+		self.git("commit", "-q", "-m", "Module")
+		self.deploy()
+
+		# Each step waits 1 second, so that the spinner shows its label.
+		script = PRELUDE + r"""
+. "${LFRTOOLS}/LfrRepos/lfr-worktree.sh" || exit 98
+eval "$(declare -f _lfrWorktreeFileModule | sed '1s/.*/_lfrTestFileModule ()/')"
+eval "$(declare -f _lfrDeployHeadState | sed '1s/.*/_lfrTestState ()/')"
+_lfrWorktreeFileModule() { sleep 1; _lfrTestFileModule "$@"; }
+_lfrDeployHeadState() { sleep 1; _lfrTestState "$@"; }
+lfrDeployHead check
+echo "rc=$?"
+"""
+
+		pid, fd = pty.fork()
+
+		if pid == 0:
+			os.chdir(self.repo)
+			os.execve("/bin/bash", ["bash", "-c", script], self.env())
+
+		output = b""
+
+		while True:
+			try:
+				chunk = os.read(fd, 65536)
+			except OSError:
+				break
+
+			if not chunk:
+				break
+
+			output += chunk
+
+		os.waitpid(pid, 0)
+		os.close(fd)
+
+		text = output.decode(errors="replace")
+
+		self.assertIn(
+			"Find the modules that the tree changes since the build "
+			f"{self.head[:13]}", text)
+		self.assertIn("Check the deploy of 1 module(s)", text)
+		self.assertIn(f"current  {self.MODULE}  deployed at", text)
+		self.assertIn("rc=0", text)
 
 	def test_says_when_no_module_changed(self):
 		result = self.sh(

@@ -150,42 +150,31 @@ _lfrDeployHeadState() {
 	echo "current deployed at ${at:0:13}"
 }
 
-# Print the state of each module (default: each module that the tree changes since
-# the build commit, except tests) in the bundle $1 of the checkout $2, and return 0
-# only when each one is current.
-_lfrDeployHeadCheck() {
+# Echo each module of the checkout $1 that the tree changes since the commit $2
+# (committed, staged, unstaged, or untracked), except tests.
+_lfrDeployHeadChangedModules() {
+	local root="${1}" build="${2}"
+	local file m
+	declare -A seen=()
+
+	while IFS= read -r file; do
+		m="$(_lfrWorktreeFileModule "${root}" "${file}")" || continue
+		[ -n "${seen[${m}]-}" ] && continue
+		seen[${m}]=1
+		printf '%s\n' "${m}"
+	done < <(cd "${root}" && { git diff --name-only "${build}"; git ls-files --others --exclude-standard; } |
+		sort -u | command grep -vE "${_LFR_DEPLOY_TEST_FILES}")
+}
+
+# Print the state of each module $3... in the bundle $1 of the checkout $2, and
+# return 0 only when each one is current.
+_lfrDeployHeadCheckModules() {
 	local bundle="${1}" root="${2}"
 	shift 2
 
-	local build file local_change m rc=0 result
-	local -a modules=("$@")
-	declare -A seen=()
+	local local_change m rc=0 result
 
-	build="$(sed -n 's/^commit=//p' "${bundle}/.lfr-build-head" | head -1)"
-
-	if [ "${#modules[@]}" = 0 ]; then
-		if ! declare -F _lfrWorktreeFileModule >/dev/null; then
-			echo "lfrDeployHead: load lfrTools.sh, or name the modules" >&2
-
-			return 1
-		fi
-
-		while IFS= read -r file; do
-			m="$(_lfrWorktreeFileModule "${root}" "${file}")" || continue
-			[ -n "${seen[${m}]-}" ] && continue
-			seen[${m}]=1
-			modules+=("${m}")
-		done < <(cd "${root}" && { git diff --name-only "${build}"; git ls-files --others --exclude-standard; } |
-			sort -u | command grep -vE "${_LFR_DEPLOY_TEST_FILES}")
-
-		if [ "${#modules[@]}" = 0 ]; then
-			echo "No module changed since the build ${build:0:13}."
-
-			return 0
-		fi
-	fi
-
-	for m in "${modules[@]}"; do
+	for m in "$@"; do
 		m="${m%/}"
 		local_change="$(git -C "${root}" status --porcelain -- "${m}" | cut -c4- | command grep -vE "${_LFR_DEPLOY_TEST_FILES}" | head -1)"
 
@@ -200,6 +189,40 @@ _lfrDeployHeadCheck() {
 	done
 
 	return "${rc}"
+}
+
+# Print the state of each module (default: each module that the tree changes since
+# the build commit, except tests) in the bundle $1 of the checkout $2, and return 0
+# only when each one is current. Each slow part shows a spinner (_lfrStep).
+_lfrDeployHeadCheck() {
+	local bundle="${1}" root="${2}"
+	shift 2
+
+	local build list
+	local -a modules=("$@")
+
+	build="$(sed -n 's/^commit=//p' "${bundle}/.lfr-build-head" | head -1)"
+
+	if [ "${#modules[@]}" = 0 ]; then
+		if ! declare -F _lfrWorktreeFileModule >/dev/null; then
+			echo "lfrDeployHead: load lfrTools.sh, or name the modules" >&2
+
+			return 1
+		fi
+
+		list="$(_lfrStep "Find the modules that the tree changes since the build ${build:0:13}" \
+			_lfrDeployHeadChangedModules "${root}" "${build}")"
+
+		[ -n "${list}" ] && mapfile -t modules <<<"${list}"
+
+		if [ "${#modules[@]}" = 0 ]; then
+			echo "No module changed since the build ${build:0:13}."
+
+			return 0
+		fi
+	fi
+
+	_lfrStep "Check the deploy of ${#modules[@]} module(s)" _lfrDeployHeadCheckModules "${bundle}" "${root}" "${modules[@]}"
 }
 
 # lfrDeployHead [install [repo...] | check [module...]] - show the build commit and the
