@@ -49,7 +49,7 @@ Both views carry their keys on the bottom line, so there is nothing to remember:
 | Where | Toolbar | Keys |
 | --- | --- | --- |
 | the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `←` or `esc` quit |
-| a diff | on the pager's bottom line | `←` or `b` back to the list, `q` quit |
+| a diff | on the pager's bottom line | `←` or `b` back to the list, a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` `N` next and previous match, `q` quit |
 
 The arrows drive the whole thing (right goes in, left comes back out) and the
 letters still work, so use whichever you reach for. One `lfrCodeView` reads as

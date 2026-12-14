@@ -193,7 +193,7 @@ _lfrCodeViewDiff() {
 # stay in the loop (b), 1 to leave (q).
 _lfrCodeViewPage() {
 	local value="${1}" base="${2}" keys
-	local toolbar='  <- or b  back to the list     q  quit     ?pB%pB\%..'
+	local toolbar='  <- or b  back to the list     double-click  highlight word     n N  next previous     q  quit     ?pB%pB\%..'
 
 	if keys="$(_lfrCodeViewKeys)"; then
 		# No -F: a diff that fits one screen must still wait, or there is nowhere to
@@ -247,7 +247,7 @@ _lfrCodeViewNumbers() {
 _lfrCodeViewFilePage() {
 	local top="${1}" path="${2}" start="${3}" end="${4}" keys numbers
 	local editor="${VISUAL:-${EDITOR:-nano}}"
-	local toolbar='  %f     <- or b  back     v  edit     / search     double-click  highlight word     q  quit     ?pB%pB\%..'
+	local toolbar='  %f     <- or b  back     v  edit     / search     double-click  highlight word     n N  next previous     q  quit     ?pB%pB\%..'
 	local -a jump=()
 
 	[ -n "${start}" ] && jump=("+${start}g")
@@ -469,7 +469,7 @@ lfrCodeView() {
 	local value last=""
 	while true; do
 		value="$(printf '%s\n' "${entries}" | _lfrPick 'view> ' '' "${preview}" \
-			'up down move    right or enter view    left or esc quit    in a diff: left or b back, q quit' \
+			'up down move    right or enter view    left or esc quit    in a diff: left or b back, q quit    a file: lfrcv -f or lfrcv path:line' \
 			"${last}")" || break
 
 		last="${value}"
