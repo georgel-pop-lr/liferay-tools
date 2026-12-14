@@ -91,10 +91,17 @@ less has only one line for its prompt and does not wrap it, so the view shows
 only the keys that fit the width of the screen, in the order of use (`b`, `v`,
 `q` first). The width is read when the view opens.
 
+In tmux the keys of the bottom line are clickable: a click on a key pushes it
+(`back`, `edit`, `quit`, `open a file`, `search`, `n` `N` next). `Esc` also goes
+back to the list. tmux does both while a view of lfrCodeView runs (pane option
+`@lfr_code_view_view`), and only when the bottom line shows the keys: at a
+prompt of less, such as `/` search, `Esc` stays `Esc`. A lesskey binding cannot
+give `Esc` alone, because the arrow keys also start with `Esc`.
+
 | Where | Toolbar | Keys |
 | --- | --- | --- |
 | the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `q` in an empty search input or `ctrl-c` quit (`←` moves in the input, and `esc` does nothing, as it also ends a highlight) |
-| a diff | the bottom line of the view | `←` or `b` back to the list, `v` edit the file of the top line of the screen at that line (a header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit), a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` `N` next and previous match, `q` quit |
+| a diff | the bottom line of the view | `←`, `esc`, or `b` back to the list, `v` edit the file of the top line of the screen at that line (a header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit), a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` `N` next and previous match, `q` quit |
 
 The arrows drive the whole thing (right goes in, left comes back out) and the
 letters still work, so use whichever you reach for. One `lfrCodeView` reads as
@@ -154,7 +161,7 @@ bottom line:
 
 | Key | Effect |
 | --- | --- |
-| `←` or `b` | Back to the list, on the same file. |
+| `←`, `esc`, or `b` | Back to the list, on the same file. |
 | `v` | Edit the file at the current line, in `VISUAL`, then `EDITOR`, then `nano`. less reloads the file after the edit, and keeps the place. |
 | `/` | Search. |
 | `q` | Quit. |

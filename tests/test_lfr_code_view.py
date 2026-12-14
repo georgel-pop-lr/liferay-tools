@@ -663,7 +663,7 @@ class PageTest(LfrCodeViewTestCase):
 		diff = read(os.path.join(self.root, "less.log.file")).splitlines()
 
 		self.assertIn(
-			"ARG -P?pB%pB\\%:-.   b back   v edit   q quit   o open a file   / search   n N next\n",
+			"ARG -P?pB%pB\\%:-.   esc b back   v edit   q quit   o open a file   / search   n N next\n",
 			log)
 		self.assertIn("commit " + self.sha, diff[0])
 
@@ -679,7 +679,7 @@ class PageTest(LfrCodeViewTestCase):
 		# numbered copy, so it knows the size and shows the percent.
 		self.assertIn("ARG --header=1", log)
 		self.assertIn("ARG +3g", log)
-		self.assertIn("ARG -P?pB%pB\\%:-.   b back   v edit   q quit", log)
+		self.assertIn("ARG -P?pB%pB\\%:-.   esc b back   v edit   q quit", log)
 
 		view = read(os.path.join(self.root, "less.log.file")).splitlines()
 

@@ -37,7 +37,7 @@ _lfrCodeViewHelp() {
 		                            argument is always a file. -f alone opens the
 		                            picker on all the files.
 
-		In a file:  left or b back to the list    v edit at the current line
+		In a file:  left, esc, or b back to the list    v edit at the current line
 		            / search    q quit
 		The editor is VISUAL, then EDITOR, then nano. less reloads the file after
 		the edit. In tmux, a double-click on a word in less searches that word,
@@ -66,12 +66,13 @@ _lfrCodeViewHelp() {
 
 		The keys of the list sit on its bottom border. The keys of a view sit on
 		its bottom line, after the percent, as many as fit the width of the
-		screen, in the order of use. The file view shows the whole path of the
+		screen, in the order of use. In tmux a click on a key of the bottom
+		line pushes that key. The file view shows the whole path of the
 		file on top. The arrows drive the whole thing:
 
 		  in the list   up/down move    right or enter view
 		                q quit (in an empty search input), or ctrl-c
-		  in a diff     left or b back to the list    q quit
+		  in a diff     left, esc, or b back to the list    q quit
 		                v edit the file of the top line of the screen, at
 		                that line (a header line opens the first change of
 		                the next file). It is the copy in the worktree, so
@@ -343,7 +344,7 @@ _lfrCodeViewPage() {
 	# The keys are on the bottom line, the percent first, as many as fit.
 	local toolbar
 
-	toolbar="$(_lfrCodeViewPrompt 'b back' 'v edit' 'q quit' 'o open a file' '/ search' 'n N next' 'double-click highlight')"
+	toolbar="$(_lfrCodeViewPrompt 'esc b back' 'v edit' 'q quit' 'o open a file' '/ search' 'n N next' 'double-click highlight')"
 
 	# v runs the editor on the file and the line of the top line of the screen
 	# (%lt), and the mark z keeps the place. The paths come in the environment: in
@@ -359,11 +360,15 @@ _lfrCodeViewPage() {
 		# press b. No -X either, so the diff is cleared and the list comes back clean.
 		# less opens the diff as a file, so the edit script can read it, and less is
 		# the foreground process of the pane: the tmux double-click checks for it.
+		# While less runs, the pane option @lfr_code_view_view is set: tmux then
+		# sends b for Esc and for a click on "back" in the bottom line.
+		[ -n "${TMUX_PANE}" ] && tmux set -p -t "${TMUX_PANE}" @lfr_code_view_view 1 2>/dev/null
 		LESSKEYIN="${keys}" LFR_CODE_VIEW_DIFF="${diff}" LFR_CODE_VIEW_EDIT="${edit}" \
 			LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_MAP="${map}" \
 			LFR_CODE_VIEW_TOP="$(git rev-parse --show-toplevel)" \
 			less -R -P"${toolbar}" -- "${diff}"
 		status="$?"
+		[ -n "${TMUX_PANE}" ] && tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_view 2>/dev/null
 
 		rm -f -- "${diff}"
 
@@ -419,7 +424,7 @@ _lfrCodeViewFilePage() {
 	local toolbar
 	local -a jump=()
 
-	toolbar="$(_lfrCodeViewPrompt 'b back' 'v edit' 'q quit' '/ search' 'n N next' 'double-click highlight')"
+	toolbar="$(_lfrCodeViewPrompt 'esc b back' 'v edit' 'q quit' '/ search' 'n N next' 'double-click highlight')"
 
 	[ -n "${end}" ] && [ "${end}" -lt "${start}" ] && end="${start}"
 
@@ -446,6 +451,7 @@ _lfrCodeViewFilePage() {
 			"${end:-0}" "${numbers}" "${top}/${path}" "${view}" >"${render}"
 		sh "${render}"
 
+		[ -n "${TMUX_PANE}" ] && tmux set -p -t "${TMUX_PANE}" @lfr_code_view_view 1 2>/dev/null
 		(
 			cd "${top}" || exit 1
 			LESSKEYIN="${keys}" LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_PATH="${path}" \
@@ -453,6 +459,7 @@ _lfrCodeViewFilePage() {
 				less -R -x4 -j.25 --header="${rows}" -P"${toolbar}" "${jump[@]}" -- "${view}"
 		)
 		status="$?"
+		[ -n "${TMUX_PANE}" ] && tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_view 2>/dev/null
 
 		rm -f -- "${view}" "${render}"
 
@@ -684,7 +691,7 @@ _lfrCodeViewMainPick() {
 		--cycle
 		--delimiter=$'\t'
 		--disabled
-		--footer=$'type: the commits, from 3 letters also the files\nup down move   right view   q (empty input) or ctrl-c quit\nin a view: b back   v edit   q quit'
+		--footer=$'type: the commits, from 3 letters also the files\nup down move   right view   q (empty input) or ctrl-c quit\nin a view: esc b back   v edit   q quit'
 		--height="${height}"
 		--no-sort
 		--preview="${preview}"
@@ -828,7 +835,7 @@ lfrCodeView() {
 			value="${picked#*$'\n'}"
 		else
 			value="$(printf '%s\n' "${entries}" | _lfrPick 'view> ' '' "${preview}" \
-				'up down move    right or enter view    left or esc quit    in a diff: left or b back, q quit    files row: search a file' \
+				'up down move    right or enter view    left or esc quit    in a diff: left, esc, or b back, q quit    files row: search a file' \
 				"${last}")" || break
 		fi
 
