@@ -99,7 +99,7 @@ Each key shows as two buttons, as in the tmux bar: the keys on yellow, such as
 the prompt).
 
 In tmux the keys of the bottom line are clickable: a click on a key pushes it
-(`back`, `edit`, `quit`, `open a file`, `search`, `n` `N` next). `Esc` also goes
+(`back`, `edit`, `quit`, `open a file`, `search`, `next`, `prev`). `Esc` also goes
 back to the list. tmux does both while a view of lfrCodeView runs (pane option
 `@lfr_code_view_view`), and only when the bottom line shows the keys: at a
 prompt of less, such as `/` search, `Esc` stays `Esc`. A lesskey binding cannot
@@ -108,7 +108,7 @@ give `Esc` alone, because the arrow keys also start with `Esc`.
 | Where | Toolbar | Keys |
 | --- | --- | --- |
 | the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `esc`, `ctrl-c`, or `q` in an empty search input quit (`←` moves in the input) |
-| a diff | the bottom line of the view | `←`, `esc`, or `b` back to the list, `v` edit the file of the top line of the screen at that line (a line of the stat, such as ` a.txt | 4 ++`, opens the first change of that file; another header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit; the file opens on its first changed lines of this diff, marked, so for an old commit the lines can be moved), a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` `N` next and previous match, `q` quit |
+| a diff | the bottom line of the view | `←`, `esc`, or `b` back to the list, `v` edit the file of the top line of the screen at that line (a line of the stat, such as ` a.txt | 4 ++`, opens the first change of that file; another header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit; the file opens on its first changed lines of this diff, marked, so for an old commit the lines can be moved), a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` next match, `p` or `N` previous match (`p` is easier to type; `%` still goes to a percent), `q` quit |
 
 The arrows drive the whole thing (right goes in, left comes back out) and the
 letters still work, so use whichever you reach for. One `lfrCodeView` reads as
@@ -187,8 +187,8 @@ position). Tabs show 4 columns wide (`less -x4`).
 
 In tmux, a double-click on a word in less searches that word as plain text
 (`/`, `^K`, and `^R`). less then highlights each occurrence, and the view stays where
-it is (`^K`). `n` and `N` go to the next
-and the previous one, and `Esc` `u` clears the highlight. The word also goes to
+it is (`^K`). `n` goes to the next one, `p` or `N` to the previous
+one, and `Esc` `u` clears the highlight. The word also goes to
 the clipboard, as before. The binding is `DoubleClick1Pane` in `~/.tmux.conf`
 (dev-config). It acts only when the program of the pane is `less` or `man`. So
 the diff view starts less with a process substitution, not a pipe: with a pipe,

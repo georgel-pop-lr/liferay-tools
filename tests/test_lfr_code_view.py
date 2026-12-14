@@ -311,7 +311,7 @@ class KeysTest(LfrCodeViewTestCase):
 
 		self.assertEqual(0, result.returncode, result.stderr)
 		self.assertEqual(
-			["#command", "b quit b", "\\kl quit b", "\\e[D quit b", "v x", "o quit o"],
+			["#command", "b quit b", "\\kl quit b", "\\e[D quit b", "p reverse-search", "v x", "o quit o"],
 			result.stdout.splitlines())
 
 	def test_the_file_is_one_for_each_name(self):
@@ -964,7 +964,7 @@ class PageTest(LfrCodeViewTestCase):
 		self.assertIn(
 			"ARG -P?pB%pB\\%:-." + buttons(
 				"esc|b back", "v edit", "q quit", "o open a file", "/ search",
-				"n|N next") + "\n",
+				"n next") + "\n",
 			log)
 		self.assertIn("commit " + self.sha, diff[0])
 
