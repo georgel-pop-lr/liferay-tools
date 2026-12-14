@@ -75,8 +75,10 @@ view> Playwright
 - If no row matches, `→` and `enter` do nothing, and the list stays open.
 - In the lists a click selects a row and the wheel moves the cursor (the mouse
   of `fzf`). In tmux a drag selects text and copies it, as in a view, and a
-  double-click copies a word and puts it in the search input, so the list
-  shows what matches (it does not open the row). While a list runs, lfrCodeView sets
+  double-click copies a word and highlights each occurrence, as in a view (a
+  tmux search: `n` and `N` go to the next and the previous one, and `Esc` or
+  `q` ends it, so the keys go to the list again). It does not open the row.
+  While a list runs, lfrCodeView sets
   the pane option `@lfr_code_view_list`, and `~/.tmux.conf` then takes the drag
   and the double-click from `fzf`.
 

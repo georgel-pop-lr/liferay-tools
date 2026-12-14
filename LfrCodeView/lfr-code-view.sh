@@ -58,7 +58,7 @@ _lfrCodeViewHelp() {
 		under them. If more files match, the more row after the files shows 5
 		more. If no row matches, right and enter do nothing. A click selects
 		a row. In tmux a drag selects text, as in a view, and a
-		double-click puts the word in the search input. A file
+		double-click highlights the word (Esc ends it). A file
 		whose name starts with the text comes first, then a file whose name
 		contains it, then a file whose folder contains it. Open a
 		file or an entry the same way, and back brings the list with the same
@@ -214,7 +214,7 @@ _lfrCodeViewDiff() {
 # selects a row and the wheel scrolls. In tmux the pane option
 # @lfr_code_view_list is set while the list runs: ~/.tmux.conf then takes the
 # drag and the double-click from fzf, so a drag selects text and a double-click
-# copies a word, as in a view. fzf ignores its own double-click, which would
+# copies a word and highlights it, as in a view. fzf ignores its own double-click, which would
 # open the row. tmux cannot see fzf
 # itself, as the command of the pane is still bash.
 _lfrCodeViewFzf() {
