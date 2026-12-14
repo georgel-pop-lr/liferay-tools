@@ -121,12 +121,18 @@ position). Tabs show 4 columns wide (`less -x4`).
 ### Highlight a word
 
 In tmux, a double-click on a word in less searches that word as plain text
-(`/` and `^R`). less then highlights each occurrence. `n` and `N` go to the next
+(`/`, `^K`, and `^R`). less then highlights each occurrence, and the view stays where
+it is (`^K`). `n` and `N` go to the next
 and the previous one, and `Esc` `u` clears the highlight. The word also goes to
 the clipboard, as before. The binding is `DoubleClick1Pane` in `~/.tmux.conf`
 (dev-config). It acts only when the program of the pane is `less` or `man`. So
 the diff view starts less with a process substitution, not a pipe: with a pipe,
 tmux sees `bash`.
+
+The mouse wheel scrolls less 3 lines a step, through `WheelUpPane` and
+`WheelDownPane` in the same file. less does not ask for the mouse, so tmux
+would drop the wheel event. `less --mouse` is not used: with it, the clicks go to
+less, and the double-click stops working.
 
 ## Base ref
 
