@@ -168,6 +168,11 @@ bottom line:
 | `/` | Search. |
 | `q` | Quit. |
 
+The column after the line number marks the lines that are not committed, from
+`git diff -U0 HEAD`: a green `+` for an added line, a yellow `~` for a changed
+line, and a red `-` on the line after a removed part. The view is written again
+after each edit, so the marks show the edit at once.
+
 less opens the file itself, and `LESSOPEN` adds the line numbers and the marks.
 The built-in `v` of less stops on a warning for a `LESSOPEN` file. So `v` runs the
 editor through the `#` command of less, with `%lj` (the line at the jump

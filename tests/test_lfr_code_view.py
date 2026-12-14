@@ -36,6 +36,7 @@ Run: python3 /media/georgelpop/Data/liferay/repos/lfrTools/tests/test_lfr_code_v
 
 import fcntl
 import os
+import re
 import pty
 import select
 import shutil
@@ -95,6 +96,11 @@ fi
 	for last; do :; done
 	[ -f "${last}" ] && printf 'DIFFLINES %s\\n' "$(wc -l <"${last}")"
 	[ -f "${last}" ] && cp "${last}" "${FAKE_LESS_LOG}.file"
+	if [ -n "${FAKE_LESS_EDIT}" ]; then
+		printf '%s\n' "${FAKE_LESS_EDIT}" >>"${LFR_CODE_VIEW_PATH}"
+		sh "${LFR_CODE_VIEW_RENDER}"
+		cp "${last}" "${FAKE_LESS_LOG}.edited"
+	fi
 } >"${FAKE_LESS_LOG}"
 exit "${FAKE_LESS_EXIT:-0}"
 """
@@ -122,6 +128,10 @@ def write(path, text=""):
 def read(path):
 	with open(path, encoding="utf-8") as file:
 		return file.read()
+
+
+def strip(text):
+	return re.sub("\033\\[[0-9;]*m", "", text)
 
 
 class LfrCodeViewTestCase(unittest.TestCase):
@@ -249,6 +259,43 @@ class NumbersTest(LfrCodeViewTestCase):
 				"     1  line 1", "     2> line 2", "     3> line 3", "     4  line 4",
 				"     5  line 5"],
 			result.stdout.splitlines())
+
+
+	def marked(self, s=0, e=0):
+		self.commit({"a.txt": self.lines(8)}, "Base")
+		write(
+			os.path.join(self.repo, "a.txt"),
+			self.lines(8).replace("line 2\n", "two\n").replace(
+				"line 4\n", "line 4\nnew A\nnew B\n").replace("line 7\n", ""))
+		write(os.path.join(self.repo, "a.diff"), self.git("diff", "-U0", "HEAD", "--", "a.txt"))
+
+		return self.bash(
+			'awk -v g=a.diff -v s=%d -v e=%d -f "$(_lfrCodeViewNumbers)" a.txt' % (s, e))
+
+	def test_marks_the_uncommitted_lines(self):
+		result = self.marked()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(
+			[
+				"     1  line 1", "     2 ~two", "     3  line 3", "     4  line 4",
+				"     5 +new A", "     6 +new B", "     7  line 5", "     8  line 6",
+				"     9 -line 8"],
+			[strip(line) for line in result.stdout.splitlines()])
+
+		lines = result.stdout.splitlines()
+
+		self.assertIn(ESC + "[1;33m~" + ESC + "[0mtwo", lines[1])
+		self.assertIn(ESC + "[1;32m+" + ESC + "[0mnew A", lines[4])
+		self.assertIn(ESC + "[1;31m-" + ESC + "[0mline 8", lines[8])
+
+	def test_marks_an_uncommitted_line_in_the_range(self):
+		result = self.marked(1, 2)
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(
+			["     1> line 1", "     2>~two", "     3  line 3"],
+			[strip(line) for line in result.stdout.splitlines()][:3])
 
 
 class KeysTest(LfrCodeViewTestCase):
@@ -833,6 +880,27 @@ class PageTest(LfrCodeViewTestCase):
 			"${LFR_CODE_VIEW_EDITOR} +$((l - 1)) "
 			"\"${LFR_CODE_VIEW_PATH}\"; sh \"${LFR_CODE_VIEW_RENDER}\"\\rR'z\n",
 			keys)
+
+
+	def test_file_page_marks_the_uncommitted_lines_again_after_an_edit(self):
+		write(os.path.join(self.repo, "a.txt"), "line 1\nchanged\nline 3\n")
+
+		result = self.bash(
+			'_lfrCodeViewFilePage "${PWD}" a.txt', {"FAKE_LESS_EDIT": "added", "FAKE_LESS_EXIT": "98"})
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		# The stub less is in the top of the worktree, as the real less is: the
+		# editor of v gets the path from there.
+		view = [strip(line) for line in read(os.path.join(self.root, "less.log.file")).splitlines()]
+		edited = [
+			strip(line) for line in read(os.path.join(self.root, "less.log.edited")).splitlines()]
+
+		self.assertEqual(["     1  line 1", "     2 ~changed", "     3  line 3"], view[1:])
+		self.assertEqual(
+			["     1  line 1", "     2 ~changed", "     3  line 3", "     4 +added"], edited[1:])
+		self.assertEqual(
+			[], [name for name in os.listdir(self.tmp) if ".view." in name])
 
 
 @unittest.skipUnless(shutil.which("less"), "less is not installed")

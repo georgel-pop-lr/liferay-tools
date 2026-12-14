@@ -39,6 +39,9 @@ _lfrCodeViewHelp() {
 
 		In a file:  left, esc, or b back to the list    v edit at the current line
 		            / search    q quit
+		After the line number, a green + marks an uncommitted added line, a
+		yellow ~ a changed line, and a red - the line after a removed part.
+		The marks come again after each edit.
 		The editor is VISUAL, then EDITOR, then nano (with -L: no added final
 		newline). less reloads the file after the edit. In tmux, a double-click
 		on a word in less searches that word, so less highlights each
@@ -440,13 +443,27 @@ _lfrCodeViewSpec() {
 
 # Echo the path of an awk program that numbers the lines of a file and marks the
 # lines from s to e. Each prefix has 8 columns, so tabs (less -x4) stay aligned.
+# The 8th column marks the uncommitted lines from the hunks of g (git diff -U0
+# HEAD): a green + for an added line, a yellow ~ for a changed line, and a red -
+# on the line after a removed part.
 _lfrCodeViewNumbers() {
 	local file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.awk"
 
 	cat >"${file}" 2>/dev/null <<-'EOF' || return 1
-		BEGIN { if (h != "") while ((getline line < h) > 0) print line }
-		NR >= s && NR <= e { printf "\033[7m%6d>\033[0m \033[1;33m%s\033[0m\n", NR, $0; next }
-		{ printf "\033[2m%6d\033[0m  %s\n", NR, $0 }
+		function count(part) { return part ~ /,/ ? substr(part, index(part, ",") + 1) + 0 : 1 }
+		BEGIN {
+			if (h != "") while ((getline line < h) > 0) print line
+			if (g != "") while ((getline line < g) > 0) {
+				if (line !~ /^@@ /) continue
+				split(line, f, " ")
+				old = count(f[2]); new = count(f[3]); c = substr(f[3], 2) + 0
+				if (new == 0) { at = c + 1; if (!(at in mark)) mark[at] = "\033[1;31m-" }
+				else for (i = c; i < c + new; i++) mark[i] = old == 0 ? "\033[1;32m+" : "\033[1;33m~"
+			}
+		}
+		{ m = NR in mark ? mark[NR] "\033[0m" : " " }
+		NR >= s && NR <= e { printf "\033[7m%6d>\033[0m%s\033[1;33m%s\033[0m\n", NR, m, $0; next }
+		{ printf "\033[2m%6d\033[0m %s%s\n", NR, m, $0 }
 	EOF
 
 	printf '%s\n' "${file}"
@@ -490,8 +507,11 @@ _lfrCodeViewFilePage() {
 	if keys="$(_lfrCodeViewKeys file.lesskey "v set-mark z\\#^Pl=\"%lj\"; [ \"\$l\" -gt ${rows} ] 2>/dev/null || l=$((rows + 1)); \${LFR_CODE_VIEW_EDITOR} +\$((l - ${rows})) \"\${LFR_CODE_VIEW_PATH}\"; sh \"\${LFR_CODE_VIEW_RENDER}\"\\rR'z"$'\n')" &&
 		view="$(mktemp "${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.view.XXXXXX")"; then
 		render="${view}.sh"
-		printf 'awk -v h=%q -v s=%q -v e=%q -f %q %q >%q\n' "${header}" "${start:-0}" \
-			"${end:-0}" "${numbers}" "${top}/${path}" "${view}" >"${render}"
+		printf 'git -C %q diff --no-color --no-ext-diff -U0 HEAD -- %q >%q 2>/dev/null\n' \
+			"${top}" "${path}" "${view}.git" >"${render}"
+		printf 'awk -v h=%q -v g=%q -v s=%q -v e=%q -f %q %q >%q\n' "${header}" \
+			"${view}.git" "${start:-0}" "${end:-0}" "${numbers}" "${top}/${path}" \
+			"${view}" >>"${render}"
 		sh "${render}"
 
 		[ -n "${TMUX_PANE}" ] && tmux set -p -t "${TMUX_PANE}" @lfr_code_view_view 1 2>/dev/null
@@ -504,7 +524,7 @@ _lfrCodeViewFilePage() {
 		status="$?"
 		[ -n "${TMUX_PANE}" ] && tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_view 2>/dev/null
 
-		rm -f -- "${view}" "${render}"
+		rm -f -- "${view}" "${view}.git" "${render}"
 
 		[ "${status}" = "98" ] && return 0
 		return 1
