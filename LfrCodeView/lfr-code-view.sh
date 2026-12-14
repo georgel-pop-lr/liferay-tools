@@ -57,7 +57,8 @@ _lfrCodeViewHelp() {
 		the 5 best tracked files that match also come on top, and the entries stay
 		under them. If more files match, the more row after the files shows 5
 		more. If no row matches, right and enter do nothing. A click selects
-		a row, and in tmux a drag selects text, as in a view. A file
+		a row. In tmux a drag selects text, as in a view, and a
+		double-click puts the word in the search input. A file
 		whose name starts with the text comes first, then a file whose name
 		contains it, then a file whose folder contains it. Open a
 		file or an entry the same way, and back brings the list with the same
