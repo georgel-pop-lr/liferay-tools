@@ -74,14 +74,10 @@ view> Playwright
   last row, and `↓` on the last row goes to the first (`fzf --cycle`).
 - If no row matches, `→` and `enter` do nothing, and the list stays open.
 - In the lists a click selects a row and the wheel moves the cursor (the mouse
-  of `fzf`). In tmux a drag selects text and copies it, as in a view, and a
-  double-click copies a word and highlights each occurrence, as in a view (a
-  tmux search: `n` and `N` go to the next and the previous one, and `Esc` or
-  `q` ends it, so the keys go to the list again). A click also ends it and
-  selects the row. It does not open the row.
-  While a list runs, lfrCodeView sets
-  the pane option `@lfr_code_view_list`, and `~/.tmux.conf` then takes the drag
-  and the double-click from `fzf`.
+  of `fzf`), and a double-click opens the row. In tmux a drag selects text and
+  copies it, as in a view. While a list runs, lfrCodeView sets the pane option
+  `@lfr_code_view_list`, and `~/.tmux.conf` then takes the drag from `fzf`. The
+  double-click highlight works only in a view.
 
 ## The loop and its toolbar
 
@@ -100,7 +96,7 @@ give `Esc` alone, because the arrow keys also start with `Esc`.
 
 | Where | Toolbar | Keys |
 | --- | --- | --- |
-| the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `q` in an empty search input or `ctrl-c` quit (`←` moves in the input, and `esc` does nothing, as it also ends a highlight) |
+| the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `q` in an empty search input or `ctrl-c` quit (`←` moves in the input, and `esc` does nothing) |
 | a diff | the bottom line of the view | `←`, `esc`, or `b` back to the list, `v` edit the file of the top line of the screen at that line (a header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit), a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` `N` next and previous match, `q` quit |
 
 The arrows drive the whole thing (right goes in, left comes back out) and the

@@ -57,8 +57,8 @@ _lfrCodeViewHelp() {
 		the 5 best tracked files that match also come on top, and the entries stay
 		under them. If more files match, the more row after the files shows 5
 		more. If no row matches, right and enter do nothing. A click selects
-		a row. In tmux a drag selects text, as in a view, and a
-		double-click highlights the word (Esc ends it). A file
+		a row, and a double-click opens it. In tmux a drag selects text, as
+		in a view. A file
 		whose name starts with the text comes first, then a file whose name
 		contains it, then a file whose folder contains it. Open a
 		file or an entry the same way, and back brings the list with the same
@@ -215,15 +215,14 @@ _lfrCodeViewDiff() {
 # Run fzf with $@ as a list of lfrCodeView. fzf keeps the mouse, so a click
 # selects a row and the wheel scrolls. In tmux the pane option
 # @lfr_code_view_list is set while the list runs: ~/.tmux.conf then takes the
-# drag and the double-click from fzf, so a drag selects text and a double-click
-# copies a word and highlights it, as in a view. fzf ignores its own double-click, which would
-# open the row. tmux cannot see fzf
-# itself, as the command of the pane is still bash.
+# drag from fzf, so a drag selects text, as in a view. A double-click goes to
+# fzf and opens the row. tmux cannot see fzf itself, as the command of the pane
+# is still bash.
 _lfrCodeViewFzf() {
 	local status
 
 	[ -n "${TMUX_PANE}" ] && tmux set -p -t "${TMUX_PANE}" @lfr_code_view_list 1 2>/dev/null
-	fzf --bind=double-click:ignore "$@"
+	fzf "$@"
 	status="$?"
 	[ -n "${TMUX_PANE}" ] && tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_list 2>/dev/null
 
@@ -679,7 +678,7 @@ _lfrCodeViewMainPick() {
 	# Enter and right do nothing when no row matches, so the list stays. The list
 	# comes from the reload (--disabled), and there accept-non-empty still exits.
 	# Only q in an empty search input and ctrl-c quit: left moves in the input,
-	# and esc does nothing, as esc also ends the highlight of a double-click.
+	# and esc does nothing.
 	local -a fzfArgs=(
 		--ansi
 		--bind='enter:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept'
