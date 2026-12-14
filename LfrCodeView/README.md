@@ -43,14 +43,50 @@ entry, `fzf` auto-selects it and its diff opens without showing the list:
 Rows that do not apply are left out, so on a clean worktree you get just the
 commits.
 
+### The search input
+
+The search input of the picker searches the entries. From 3 characters, the 5
+best tracked files that match also come on top, and the entries stay under
+them, so you see both. If more files match, a `more` row after the files tells
+how many are left, and `→` or `enter` on it shows 50 more, with the cursor on
+the first new file. With 1 or 2 characters nearly each file of liferay-portal
+matches, so only the entries show.
+
+```
+view> Playwright
+      file    PlaywrightTestReport.java  modules/test/jenkins-results-parser/src/...
+      file    PlaywrightTestBatch.java  modules/test/jenkins-results-parser/src/...
+      ea92cc513fe88  2026-10-28  LPD-106813 Run Playwright from its own directory
+```
+
+- A file shows its name first, then its folder in dim text.
+- A file whose name starts with the text comes first, then a file whose name
+  contains it, then a file whose folder contains it. In each group a shorter
+  name comes first, so `Layout.java` comes before `LayoutClone.java`.
+- The text matches the whole path, so `admin/web/internal/portlet/action/Add`
+  also works.
+- A text in lower case matches each case. A text with a capital letter matches
+  the case (the smart case of `fzf`).
+- The side pane previews the file. `→` or `enter` opens it, as for an entry.
+- Back from a file or a diff brings the list with the same text, on the same row.
+  A new text shows 5 files again.
+- Each key puts the cursor on the first row. `↑` on the first row goes to the
+  last row, and `↓` on the last row goes to the first (`fzf --cycle`).
+- The list takes the mouse: a click selects a row. In tmux, Ctrl + drag selects
+  text of the list and copies it (the binding is in `~/.tmux.conf`).
+
 ## The loop and its toolbar
 
-Both views carry their keys on the bottom line, so there is nothing to remember:
+Each view carries its keys, so there is nothing to remember. The keys of a diff
+or a file sit on the bottom line of the view, after the percent of the view.
+less has only one line for its prompt and does not wrap it, so the view shows
+only the keys that fit the width of the screen, in the order of use (`b`, `v`,
+`q` first). The width is read when the view opens.
 
 | Where | Toolbar | Keys |
 | --- | --- | --- |
 | the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `←` or `esc` quit |
-| a diff | on the pager's bottom line | `←` or `b` back to the list, `v` edit a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit), a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` `N` next and previous match, `q` quit |
+| a diff | the bottom line of the view | `←` or `b` back to the list, `v` edit the file of the top line of the screen at that line (a header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit), a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` `N` next and previous match, `q` quit |
 
 The arrows drive the whole thing (right goes in, left comes back out) and the
 letters still work, so use whichever you reach for. One `lfrCodeView` reads as
@@ -104,8 +140,9 @@ list of the tracked files (134,545) takes 0.15 seconds.
 The line applies only to the first file. If one file matches the query, it opens
 at once (`fzf --select-1`). The file picker needs `fzf`. It calls `fzf` directly on a
 temp file, not through `_lfrPick`: `_lfrPick` holds the list in a bash variable,
-and for liferay-portal that takes 7 seconds, against 0.3 seconds with the file. The file view shows the line numbers and a toolbar
-with the keys:
+and for liferay-portal that takes 7 seconds, against 0.3 seconds with the file. The file view shows the line numbers, the whole path of
+the file on top (folded to the width), and the keys with the percent on the
+bottom line:
 
 | Key | Effect |
 | --- | --- |

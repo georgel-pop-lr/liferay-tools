@@ -45,19 +45,34 @@ _lfrCodeViewHelp() {
 		previous one, and Esc u clears the highlight.
 
 		The picker lists, leaving out what does not apply, and previews the
-		highlighted entry (a diffstat; local previews git status --short):
+		highlighted entry (a diffstat; local previews git status --short; a file
+		previews its first lines):
 
 		  files  search a file  the file search of the worktree (as -f)
 		  local  uncommitted   git diff HEAD, then each untracked file
 		  branch vs <base>     git diff <base>...HEAD, all the branch adds
 		  <sha> <date> <sub>   git show <sha>, one line per commit, 50 at most
 
-		A toolbar of the keys sits on the bottom line of both views, and the arrows
-		drive the whole thing:
+		The search input of the picker searches the entries. From 3 characters,
+		the 5 best tracked files that match also come on top, and the entries stay
+		under them. If more files match, the more row after the files shows 50
+		more. A file whose name starts with the text comes first, then a
+		file whose name contains it, then a file whose folder contains it. Open a
+		file or an entry the same way, and back brings the list with the same
+		query, on the same row.
+
+		The keys of the list sit on its bottom border. The keys of a view sit on
+		its bottom line, after the percent, as many as fit the width of the
+		screen, in the order of use. The file view shows the whole path of the
+		file on top. The arrows drive the whole thing:
 
 		  in the list   up/down move    right or enter view    left or esc quit
 		  in a diff     left or b back to the list    q quit
-		                v edit a file of this diff (a picker over its files,
+		                v edit the file of the top line of the screen, at
+		                that line (a header line opens the first change of
+		                the next file). It is the copy in the worktree, so
+		                for an old commit the line can be moved.
+		                o open a file of this diff (a picker over its files,
 		                in the worktree as they are now)
 
 		So it loops through as many diffs as you want until you close it. Going back
@@ -192,24 +207,147 @@ _lfrCodeViewDiff() {
 	esac
 }
 
-# Page one entry's diff, with the keys on the pager's bottom line. Returns 0 to
-# stay in the loop (b), 1 to leave (q), 3 to edit a file of the entry (v).
-_lfrCodeViewPage() {
-	local value="${1}" base="${2}" keys
-	local toolbar='  <- or b  back to the list     v  edit a file of this diff     double-click  highlight word     n N  next previous     q  quit     ?pB%pB\%..'
+# Echo the width of the screen, or 80 without a terminal.
+_lfrCodeViewWidth() {
+	local width
 
-	# v quits with its own code (118, the code of v), and the loop then opens the
-	# file search over the files of this entry.
-	if keys="$(_lfrCodeViewKeys diff.lesskey "v quit v"$'\n')"; then
+	width="$(stty size </dev/tty 2>/dev/null | cut -d' ' -f2)"
+	[ "${width:-0}" -gt 20 ] 2>/dev/null || width=80
+
+	printf '%s\n' "${width}"
+}
+
+# Echo the prompt of less for a view: the percent, then each key of $@ that
+# fits the width of the screen, in that order. less has one line for the
+# prompt, with no wrap, and when the line is too long it cuts the start, so
+# the percent and b would be lost. A key that does not fit is left out.
+_lfrCodeViewPrompt() {
+	local width prompt='?pB%pB\%:-.' used=4 key
+
+	width="$(_lfrCodeViewWidth)"
+
+	for key in "$@"; do
+		[ $((used + 3 + ${#key})) -lt "${width}" ] || continue
+		prompt="${prompt}   ${key}"
+		used=$((used + 3 + ${#key}))
+	done
+
+	printf '%s\n' "${prompt}"
+}
+
+# Write the path $2 to the file $1, in reverse video, cut into rows that fit the
+# width of the screen, and echo the number of rows. less shows the rows on top
+# of the file view (--header), so the whole path stays while you scroll. less
+# does not wrap a header line, so the rows are cut here.
+_lfrCodeViewHeader() {
+	local file="${1}" path="${2}" width
+
+	width="$(_lfrCodeViewWidth)"
+
+	printf '%s\n' "${path}" | awk -v width="$((width - 1))" -v file="${file}" '
+		{
+			for (i = 1; i <= length($0); i += width) {
+				printf "\033[7m%s\033[0m\n", substr($0, i, width) >file
+				n++
+			}
+		}
+		END { print n }'
+}
+
+# Echo the path of an awk program that maps a line of a diff to the file and the
+# line in the new version: "path<TAB>line". t is the line of the diff. A line in
+# the header (the commit message, the stat, diff --git, ---, +++) maps to the
+# first line of the next hunk. A removed line maps to the new line at its place.
+_lfrCodeViewDiffMap() {
+	local file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.diffmap.awk"
+
+	cat >"${file}" 2>/dev/null <<-'EOF' || return 1
+		{ gsub(/\033\[[0-9;]*[mK]/, "") }
+		NR == t { want = 1 }
+		/^diff --git / { file = ""; hunk = 0; next }
+		!hunk && /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); if (file == "/dev/null") file = ""; next }
+		/^@@ / {
+			hunk = 1
+			match($0, /\+[0-9]+/)
+			n = substr($0, RSTART + 1, RLENGTH - 1) + 0
+			if (want && file != "") { print file "\t" (n ? n : 1); exit }
+			next
+		}
+		!hunk { next }
+		/^[ +]/ { line = n++ }
+		/^-/ { line = n }
+		want && file != "" { print file "\t" (line ? line : 1); exit }
+	EOF
+
+	printf '%s\n' "${file}"
+}
+
+# Echo the path of a sh script that opens the editor on the file at a line of a
+# diff. less runs it with the line ($1). The environment gives the diff, the awk
+# map, the top of the worktree, and the editor. A path that is not under the top
+# is relative to the current folder: git diff --no-index writes the untracked
+# files so.
+_lfrCodeViewDiffEdit() {
+	local file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.diffedit.sh"
+
+	cat >"${file}" 2>/dev/null <<-'EOF' || return 1
+		at="$(awk -v t="$1" -f "${LFR_CODE_VIEW_MAP}" "${LFR_CODE_VIEW_DIFF}")"
+		file="${at%	*}"
+		line="${at##*	}"
+
+		if [ -z "${at}" ]; then
+			message="lfrCodeView: no file at this line of the diff."
+		elif [ -f "${LFR_CODE_VIEW_TOP}/${file}" ]; then
+			exec ${LFR_CODE_VIEW_EDITOR} "+${line}" "${LFR_CODE_VIEW_TOP}/${file}"
+		elif [ -f "${file}" ]; then
+			exec ${LFR_CODE_VIEW_EDITOR} "+${line}" "${file}"
+		else
+			message="lfrCodeView: ${file} is not in the worktree."
+		fi
+
+		printf '%s Press Enter. ' "${message}"
+		read -r _
+	EOF
+
+	printf '%s\n' "${file}"
+}
+
+# Page one entry's diff, with the keys on the bottom line. Returns 0 to
+# stay in the loop (b), 1 to leave (q), 3 to open a file of the entry (o).
+_lfrCodeViewPage() {
+	local value="${1}" base="${2}" keys map edit diff status
+	local editor="${VISUAL:-${EDITOR:-nano}}"
+
+	# The keys are on the bottom line, the percent first, as many as fit.
+	local toolbar
+
+	toolbar="$(_lfrCodeViewPrompt 'b back' 'v edit' 'q quit' 'o open a file' '/ search' 'n N next' 'double-click highlight')"
+
+	# v runs the editor on the file and the line of the top line of the screen
+	# (%lt), and the mark z keeps the place. The paths come in the environment: in
+	# a # command less reads ".", "?", and ":" as prompt characters. o quits with
+	# its own code (111, the code of o), and the loop then opens the file search
+	# over the files of this entry.
+	if map="$(_lfrCodeViewDiffMap)" && edit="$(_lfrCodeViewDiffEdit)" &&
+		keys="$(_lfrCodeViewKeys diff.lesskey "v set-mark z\\#^Psh \"\${LFR_CODE_VIEW_EDIT}\" %lt\\r'z"$'\n'"o quit o"$'\n')" &&
+		diff="$(mktemp "${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.diff.XXXXXX")"; then
+		_lfrCodeViewDiff "${value}" "${base}" >"${diff}"
+
 		# No -F: a diff that fits one screen must still wait, or there is nowhere to
 		# press b. No -X either, so the diff is cleared and the list comes back clean.
-		# The diff comes in through a process substitution, not a pipe, so less is
+		# less opens the diff as a file, so the edit script can read it, and less is
 		# the foreground process of the pane: the tmux double-click checks for it.
-		LESSKEYIN="${keys}" less -R -P"${toolbar}" < <(_lfrCodeViewDiff "${value}" "${base}")
+		LESSKEYIN="${keys}" LFR_CODE_VIEW_DIFF="${diff}" LFR_CODE_VIEW_EDIT="${edit}" \
+			LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_MAP="${map}" \
+			LFR_CODE_VIEW_TOP="$(git rev-parse --show-toplevel)" \
+			less -R -P"${toolbar}" -- "${diff}"
+		status="$?"
 
-		case "$?" in
+		rm -f -- "${diff}"
+
+		case "${status}" in
 		98) return 0 ;;
-		118) return 3 ;;
+		111) return 3 ;;
 		esac
 		return 1
 	fi
@@ -239,6 +377,7 @@ _lfrCodeViewNumbers() {
 	local file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.awk"
 
 	cat >"${file}" 2>/dev/null <<-'EOF' || return 1
+		BEGIN { if (h != "") while ((getline line < h) > 0) print line }
 		NR >= s && NR <= e { printf "\033[7m%6d>\033[0m \033[1;33m%s\033[0m\n", NR, $0; next }
 		{ printf "\033[2m%6d\033[0m  %s\n", NR, $0 }
 	EOF
@@ -247,18 +386,19 @@ _lfrCodeViewNumbers() {
 }
 
 # Page one file of the worktree, from the line $3, with the lines $3 to $4 marked.
-# less opens the file itself (LESSOPEN adds the numbers), and v opens the real
-# file in the editor at the line of the jump position (%lj). The built-in v of
-# less stops on a warning for a LESSOPEN file, so v runs the editor through the
-# # command (^P: no "done" message), and R reloads the file after the edit.
+# less opens a numbered copy, and v opens the real file in the editor at the
+# line of the jump position (%lj). The built-in v of less would open the copy,
+# so v runs the editor through the # command (^P: no "done" message), writes the
+# copy again, and R reloads it.
 # Returns 0 to go back to the list (b), 1 to leave (q).
 _lfrCodeViewFilePage() {
-	local top="${1}" path="${2}" start="${3}" end="${4}" keys numbers
+	local top="${1}" path="${2}" start="${3}" end="${4}" keys numbers header rows view render status
 	local editor="${VISUAL:-${EDITOR:-nano}}"
-	local toolbar='  %f     <- or b  back     v  edit     / search     double-click  highlight word     n N  next previous     q  quit     ?pB%pB\%..'
+	local toolbar
 	local -a jump=()
 
-	[ -n "${start}" ] && jump=("+${start}g")
+	toolbar="$(_lfrCodeViewPrompt 'b back' 'v edit' 'q quit' '/ search' 'n N next' 'double-click highlight')"
+
 	[ -n "${end}" ] && [ "${end}" -lt "${start}" ] && end="${start}"
 
 	numbers="$(_lfrCodeViewNumbers)" || {
@@ -266,15 +406,35 @@ _lfrCodeViewFilePage() {
 		return 1
 	}
 
-	if keys="$(_lfrCodeViewKeys file.lesskey "v set-mark z\\#^P${editor} +%lj %f\\rR'z"$'\n')"; then
+	# The view is a temp file: the whole path on the first rows, then the numbered
+	# lines. less opens it as a file, so it knows the size and shows the percent.
+	# Each line of the file is its number plus the rows: v takes the rows away from
+	# %lj again, and the render script writes the view again after the edit,
+	# before less reloads it (R). The rows are a number, and the paths come in the
+	# environment: in a # command less reads ".", "?", and ":" as prompt
+	# characters. The keys are on the bottom line, as in a diff.
+	header="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.header"
+	rows="$(_lfrCodeViewHeader "${header}" "${path}")"
+	[ -n "${start}" ] && jump=("+$((start + rows))g")
+
+	if keys="$(_lfrCodeViewKeys file.lesskey "v set-mark z\\#^P\${LFR_CODE_VIEW_EDITOR} +\$((%lj - ${rows})) \"\${LFR_CODE_VIEW_PATH}\"; sh \"\${LFR_CODE_VIEW_RENDER}\"\\rR'z"$'\n')" &&
+		view="$(mktemp "${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.view.XXXXXX")"; then
+		render="${view}.sh"
+		printf 'awk -v h=%q -v s=%q -v e=%q -f %q %q >%q\n' "${header}" "${start:-0}" \
+			"${end:-0}" "${numbers}" "${top}/${path}" "${view}" >"${render}"
+		sh "${render}"
+
 		(
 			cd "${top}" || exit 1
-			LESSKEYIN="${keys}" \
-				LESSOPEN="|awk -v s=${start:-0} -v e=${end:-0} -f ${numbers} %s" \
-				less -R -x4 -j.25 -P"${toolbar}" "${jump[@]}" -- "${path}"
+			LESSKEYIN="${keys}" LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_PATH="${path}" \
+				LFR_CODE_VIEW_RENDER="${render}" \
+				less -R -x4 -j.25 --header="${rows}" -P"${toolbar}" "${jump[@]}" -- "${view}"
 		)
+		status="$?"
 
-		[ "$?" = "98" ] && return 0
+		rm -f -- "${view}" "${render}"
+
+		[ "${status}" = "98" ] && return 0
 		return 1
 	fi
 
@@ -305,6 +465,7 @@ _lfrCodeViewFilePick() {
 	local -a fzfArgs=(
 		--bind='right:accept,left:abort'
 		--border=sharp
+		--cycle
 		--exact
 		--exit-0
 		--footer='type a part of the path    up down move    right or enter view    left or esc quit'
@@ -352,7 +513,9 @@ _lfrCodeViewEntryFiles() {
 			;;
 		esac
 	} | while IFS= read -r file; do
-		[ -f "${file}" ] && printf '%s\n' "${file}"
+		if [ -f "${file}" ]; then
+			printf '%s\n' "${file}"
+		fi
 	done
 }
 
@@ -411,6 +574,120 @@ _lfrCodeViewFiles() {
 	return 0
 }
 
+# Print an awk program that prints the lines that contain q. As fzf (smart
+# case), a query in lower case matches each case. With files=1 the input is
+# paths: it prints them in the picker format, the name and then the folder,
+# after three sort keys. The first is 0 if the name starts with q, 1 if the name
+# contains q, and 2 if only the folder does. The second is the length of the
+# name, so Layout.java comes before LayoutClone.java. The third is the length
+# of the path. Else the input is the picker lines, and it searches their text.
+_lfrCodeViewMatches() {
+	cat <<-'EOF'
+		BEGIN { ci = q == tolower(q); if (ci) q = tolower(q) }
+		!files {
+			text = $0
+			sub(/^[^\t]*\t/, "", text)
+			gsub(/\033\[[0-9;]*m/, "", text)
+			if (index(ci ? tolower(text) : text, q)) print
+			next
+		}
+		{
+			path = ci ? tolower($0) : $0
+			if (!index(path, q)) next
+			name = path
+			sub(/.*\//, "", name)
+			rank = index(name, q) == 1 ? 0 : index(name, q) ? 1 : 2
+			folder = $0
+			if (!sub(/\/[^\/]*$/, "/", folder)) folder = ""
+			file = $0
+			sub(/.*\//, "", file)
+			printf "%d\t%d\t%d\tfile:%s\t%sfile   %s %s  \033[2m%s\033[0m\n", rank, length(file), length($0), $0, on, off, file, folder
+		}
+	EOF
+}
+
+# Pick from the list of lfrCodeView with one search input over the entries and
+# the files of the worktree. From 3 characters the best files that match come
+# on top, 5 at first, then a "more" row if more files match, and then the
+# entries, so both are on the screen. The more row has the value more:N, where
+# N is the number of files that show. With 1 or
+# 2 characters nearly each of the 134,545 files of liferay-portal matches, so
+# only the entries show. The list reloads at each key, with no state: fzf stops
+# the reload of the previous key, so the last key wins. $1 is the entries, $2
+# the top of the worktree, $3 the preview, $4 the value to start on (more:N
+# starts on the first file after the first N), $5 the query to start with, $6
+# the number of files to show at first (5 if empty). A key in the search input
+# shows 5 again. Echoes the query on the first line and the value on the
+# second. Calls fzf directly on temp files, as _lfrCodeViewFilePick does, for
+# the speed.
+_lfrCodeViewMainPick() {
+	local entries="${1}" top="${2}" preview="${3}" start="${4}" query="${5}" limit="${6:-5}"
+	local dir line output status
+
+	dir="$(mktemp -d)" || return 1
+	printf '%s\n' "${entries}" >"${dir}/entries"
+	git -C "${top}" ls-files --cached >"${dir}/files"
+	_lfrCodeViewMatches >"${dir}/matches.awk" || return 1
+
+	# A script file: fzf reads the text of a --bind for its own actions. The temp
+	# paths have no character that the shell would read, so they need no quotes.
+	# The script filters the list itself (fzf runs with --disabled), so a file
+	# whose folder matches stays, also if the list shows the name first.
+	cat >"${dir}/list" <<-EOF
+		[ "\${#1}" -ge 3 ] && awk -v files=1 -v q="\${1}" -v on="${LFR_PICK_COLOR_BRANCH}" \\
+			-v off="${LFR_PICK_COLOR_OFF}" -f ${dir}/matches.awk ${dir}/files |
+			sort -t "\$(printf '\\t')" -k1,1n -k2,2n -k3,3n | cut -f4- |
+			awk -v n="\${2:-5}" -v on="${LFR_PICK_COLOR_BRANCH}" -v off="${LFR_PICK_COLOR_OFF}" \\
+				'NR <= n { print; next } END { if (NR > n) printf "more:%d\\t%smore   %s %d more files  \\033[2menter shows 50 more\\033[0m\\n", n, on, off, NR - n }'
+		awk -v q="\${1}" -f ${dir}/matches.awk ${dir}/entries
+	EOF
+
+	# Under 100 columns the preview goes under the list, and the picker takes
+	# more of the screen, so the rows, the keys, and the preview all fit.
+	local height=50% layout='right,60%,wrap'
+	[ "$(_lfrCodeViewWidth)" -lt 100 ] && { height=90%; layout='down,40%,wrap'; }
+
+	local -a fzfArgs=(
+		--ansi
+		--bind='right:accept,left:abort'
+		--bind="change:first+reload(sh ${dir}/list {q})"
+		--border=sharp
+		--cycle
+		--delimiter=$'\t'
+		--disabled
+		--footer=$'type: the commits, from 3 letters also 5 files (more row: 50 more)\nup down move   right view   left quit\nin a view: b back   v edit   q quit'
+		--height="${height}"
+		--no-sort
+		--preview="${preview}"
+		--preview-window="${layout}"
+		--print-query
+		--prompt='view> '
+		--query="${query}"
+		--reverse
+		--with-nth=2..
+	)
+
+	# fzf starts on the list of the query, so a query kept after a view shows its
+	# files at once, and the cursor goes back to the row of the last view. pos()
+	# needs the whole list in, which is what --sync waits for.
+	sh "${dir}/list" "${query}" "${limit}" >"${dir}/start"
+
+	if [ "${start#more:}" != "${start}" ]; then
+		line=$((${start#more:} + 1))
+	elif [ -n "${start}" ]; then
+		line="$(awk -F'\t' -v value="${start}" '$1 == value { print NR; exit }' "${dir}/start")"
+	fi
+
+	[ -n "${line}" ] && fzfArgs+=(--sync --bind="start:pos(${line})")
+
+	output="$(fzf "${fzfArgs[@]}" <"${dir}/start")"
+	status="$?"
+	rm -rf "${dir}"
+
+	[ "${status}" = "0" ] || return 1
+	printf '%s\n%s\n' "${output%%$'\n'*}" "$(printf '%s\n' "${output}" | sed -n 2p | cut -f1)"
+}
+
 lfrCodeView() {
 	local allRefs=0 files=0 untracked=0 ticket="" spec="" arg
 
@@ -439,7 +716,8 @@ lfrCodeView() {
 		return 1
 	}
 
-	local base="" entries="" count
+	local base="" entries="" count top
+	top="$(git rev-parse --show-toplevel)"
 
 	if [ "${allRefs}" = "1" ]; then
 		[[ -z "${ticket}" && "${branch}" =~ ([A-Za-z]+-[0-9]+) ]] && ticket="${BASH_REMATCH[1]^^}"
@@ -499,7 +777,9 @@ lfrCodeView() {
 			case "\${value}" in
 			commit:*) git show --color=always --stat=1000 "\${value#commit:}" ;;
 			local) git status --short ;;
-			files) echo "Pick this row to search a file of the whole worktree."; echo "The same as: lfrcv -f, or lfrcv path:line to open a file at a line." ;;
+			more:*) echo "Pick this row to show 50 more files that match." ;;
+			files) echo "Pick this row to search a file of the whole worktree."; echo "Or type a part of a file name: the files that match show in this list."; echo "The same as: lfrcv -f, or lfrcv path:line to open a file at a line." ;;
+			file:*) awk 'NR > 300 { exit } { printf "%5d  %s\n", NR, \$0 }' "${top}/\${value#file:}" ;;
 			range) git diff --color=always --stat=1000 "${base:-HEAD}...HEAD" ;;
 			esac
 		EOF
@@ -508,13 +788,36 @@ lfrCodeView() {
 	# One diff after another until you say stop: pick, read it, back for the list
 	# again (reopened on the same entry, so going back never loses your place),
 	# quit to leave.
-	local value last="${first}"
+	local value last="${first}" query="" picked limit=5
 	while true; do
-		value="$(printf '%s\n' "${entries}" | _lfrPick 'view> ' '' "${preview}" \
-			'up down move    right or enter view    left or esc quit    in a diff: left or b back, q quit    files row: search a file' \
-			"${last}")" || break
+		if command -v fzf >/dev/null 2>&1; then
+			picked="$(_lfrCodeViewMainPick "${entries}" "${top}" "${preview}" "${last}" "${query}" "${limit}")" || break
 
+			# A new query shows 5 files again.
+			[ "${picked%%$'\n'*}" = "${query}" ] || limit=5
+			query="${picked%%$'\n'*}"
+			value="${picked#*$'\n'}"
+		else
+			value="$(printf '%s\n' "${entries}" | _lfrPick 'view> ' '' "${preview}" \
+				'up down move    right or enter view    left or esc quit    in a diff: left or b back, q quit    files row: search a file' \
+				"${last}")" || break
+		fi
+
+		[ -n "${value}" ] || break
 		last="${value}"
+
+		# The more row: the same list with 50 more files, on the first new file.
+		if [ "${value#more:}" != "${value}" ]; then
+			limit=$((${value#more:} + 50))
+			continue
+		fi
+
+		# A file found by the search input. Back comes to the list with the same
+		# query, as it does after a diff.
+		if [ "${value#file:}" != "${value}" ]; then
+			_lfrCodeViewFilePage "${top}" "${value#file:}" "" "" || break
+			continue
+		fi
 
 		if [ "${value}" = "files" ]; then
 			_lfrCodeViewFiles "" 0
@@ -527,7 +830,7 @@ lfrCodeView() {
 		case "$?" in
 		0) ;;
 		3)
-			# v in a diff: the files of this entry, in the worktree as they are now.
+			# o in a diff: the files of this entry, in the worktree as they are now.
 			_lfrCodeViewFiles "" 0 "${value}" "${base}"
 			[ "$?" = "2" ] || break
 			;;
