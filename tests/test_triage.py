@@ -152,7 +152,7 @@ def compare_page(files, ahead_by=1):
 def compare_path(pull):
 	return (
 		f"repos/{UPSTREAM}/compare/{UPSTREAM_SHA}..."
-		f"{pull['author']['login']}:{pull['headRefName']}?per_page=100")
+		f"{pull['author']['login']}:{pull['headRefOid']}?per_page=100")
 
 
 def namespace(**values):
@@ -175,7 +175,7 @@ class FakeWeigher:
 		self.weights = weights
 		self.calls = []
 
-	def weigh(self, repo, number, owner, branch, head_sha):
+	def weigh(self, repo, number, owner, head_sha):
 		self.calls.append(number)
 
 		return {"weight": self.weights.get(number, 10)}
@@ -378,6 +378,27 @@ class IsNoiseTest(unittest.TestCase):
 
 	def test_code_without_marker_is_not_noise(self):
 		self.assertFalse(self.weigher._is_noise(self.file(["+int a;"])))
+
+
+class WeighTest(TriageTestCase):
+
+	def test_compare_uses_the_head_of_the_pull(self):
+
+		# After the pull closes, the author can push other commits to the
+		# branch. The weight must come from the head of the pull.
+
+		self.routes[
+			f"repos/{UPSTREAM}/compare/{UPSTREAM_SHA}...dave:sha-old"
+			"?per_page=100"] = compare_page([("a/B.java", 1900)])
+		self.routes[
+			f"repos/{UPSTREAM}/compare/{UPSTREAM_SHA}...dave:branch-1"
+			"?per_page=100"] = compare_page([("a/B.java", 100)])
+
+		weigher = triage.Weigher(
+			{"master_clone": "/nowhere", "upstream": UPSTREAM}, UPSTREAM_SHA)
+
+		self.assertEqual(
+			weigher.weigh(REPO, 1, "dave", "sha-old")["weight"], 1900)
 
 
 class TotalLoadTest(unittest.TestCase):

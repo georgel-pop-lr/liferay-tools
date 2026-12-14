@@ -329,10 +329,14 @@ class Weigher:
 
 		return "@generated" in added or self._is_generated_at_upstream(path)
 
-	def _compare(self, owner, branch):
+	def _compare(self, owner, head_sha):
+
+		# Compare the head of the pull, not its branch. The author can push
+		# other commits to the branch after the pull closes.
+
 		pages = gh_get(
 			f"repos/{self.upstream}/compare/{self.upstream_sha}..."
-				f"{owner}:{urllib.parse.quote(branch, safe='')}?per_page=100",
+				f"{owner}:{head_sha}?per_page=100",
 			paginate=True)
 		files = {}
 
@@ -348,7 +352,7 @@ class Weigher:
 			"status": pages[0]["status"],
 		}
 
-	def weigh(self, repo, number, owner, branch, head_sha):
+	def weigh(self, repo, number, owner, head_sha):
 		key = f"{number}:{head_sha}"
 
 		if key in self.results:
@@ -360,7 +364,7 @@ class Weigher:
 			if not owner:
 				raise RuntimeError("the head repository was deleted")
 
-			result.update(self._compare(owner, branch))
+			result.update(self._compare(owner, head_sha))
 		except RuntimeError:
 			files = gh_get(
 				f"repos/{repo}/pulls/{number}/files?per_page=100",
@@ -555,13 +559,13 @@ def compute_loads(
 		return weigher.weigh(
 			repo, pull["number"],
 			(head.get("repo") or {}).get("owner", {}).get("login"),
-			head["ref"], head["sha"])
+			head["sha"])
 
 	def weigh_open(pull):
 		return weigher.weigh(
 			repo, pull["number"],
 			(pull.get("headRepositoryOwner") or {}).get("login"),
-			pull["headRefName"], pull["headRefOid"])
+			pull["headRefOid"])
 
 	completed_pulls = {
 		pull["number"]: pull for pulls in completed.values() for pull in pulls}
@@ -1083,7 +1087,7 @@ def _plan(args, progress):
 		lambda pull: weigher.weigh(
 			repo, pull["number"],
 			(pull.get("headRepositoryOwner") or {}).get("login"),
-			pull["headRefName"], pull["headRefOid"]),
+			pull["headRefOid"]),
 		candidates)
 
 	for index, (pull, weighed) in enumerate(zip(candidates, weighed_list)):
@@ -1602,7 +1606,7 @@ def _fit_pulls(args, progress, login, repo, open_pulls, pulls):
 		lambda pull: weigher.weigh(
 			repo, pull["number"],
 			(pull.get("headRepositoryOwner") or {}).get("login"),
-			pull["headRefName"], pull["headRefOid"]),
+			pull["headRefOid"]),
 		pulls)
 	fits = {}
 

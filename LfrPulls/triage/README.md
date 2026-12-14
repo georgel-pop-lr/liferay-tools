@@ -50,8 +50,9 @@ the pull and each reviewer in `availability.local.yaml` from the pool.
 
 ## Step 1. The weight of the real code
 
-The script compares the pull branch with `upstream/master` through the GitHub
-compare API. It does not use the base of the team repository. The team
+The script compares the head commit of the pull with `upstream/master` through
+the GitHub compare API. It does not compare the branch, because the author can
+push other commits to the branch after the pull closes. It does not use the base of the team repository. The team
 repository is often behind upstream, so its diff can include upstream commits
 that the author did not write. If the fork of the author is not available, the
 script uses the file list of the pull, and the report says "may be inflated".
