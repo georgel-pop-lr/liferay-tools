@@ -93,7 +93,7 @@ lfrTools() {
 		  lfrGitCheckoutTag   check out a tag (2026.q1.8) on a local branch
 
 		Code
-		  lfrCodeView   pick a commit (or your local changes) and diff it
+		  lfrCodeView   pick a commit (or your local changes) and diff it, or view a file:line
 
 		Pull requests
 		  lfrPulls      the four queues a pull travels: yours on the Brian

@@ -12,6 +12,9 @@
 # With -a it lists a ticket's commits across every ref instead (the copy on
 # master, the backports on release branches). The ticket defaults to the one in
 # the current branch name (LPD-12345-foo -> LPD-12345).
+#
+# With a path (or -f) it views a file of the worktree instead, from a line and
+# with a range of lines marked: lfrCodeView Foo.java:10:15.
 
 _lfrCodeViewHelp() {
 	cat <<-'EOF'
@@ -23,6 +26,23 @@ _lfrCodeViewHelp() {
 		                            so the master copy and the release-branch
 		                            backports too (ticket defaults to the one in
 		                            the branch name, LPD-12345-fix -> LPD-12345)
+		  lfrCodeView [-f] [-u] [path[:line[:end]]]
+		                            a file of the whole worktree instead: a path
+		                            that exists opens at once, another text is
+		                            the query of a picker over the tracked files
+		                            (-u adds the untracked files, a scan of 3
+		                            seconds in liferay-portal). Foo.java:10 opens at
+		                            line 10, Foo.java:10:15 or Foo.java:10-15
+		                            also marks the lines 10 to 15. Without -a, an
+		                            argument is always a file. -f alone opens the
+		                            picker on all the files.
+
+		In a file:  left or b back to the list    v edit at the current line
+		            / search    q quit
+		The editor is VISUAL, then EDITOR, then nano. less reloads the file after
+		the edit. In tmux, a double-click on a word in less searches that word,
+		so less highlights each occurrence: n and N go to the next and the
+		previous one, and Esc u clears the highlight.
 
 		The picker lists, leaving out what does not apply, and previews the
 		highlighted entry (a diffstat; local previews git status --short):
@@ -95,8 +115,11 @@ _lfrCodeViewCommits() {
 # which less reads from LESSKEYIN since 582. Fails when the pager is not less, when
 # less is older than that, or when the file cannot be written; the caller then asks
 # after the pager exits instead.
+#
+# $1 and $2 are optional: a name for the file, and more lesskey lines after the
+# #command line (the file view adds its edit key so).
 _lfrCodeViewKeys() {
-	local pager="${GIT_PAGER:-${PAGER:-less}}" version file
+	local name="${1:-lesskey}" extra="${2:-}" pager="${GIT_PAGER:-${PAGER:-less}}" version file
 
 	case "${pager%% *}" in *less) ;; *) return 1 ;; esac
 
@@ -109,8 +132,8 @@ _lfrCodeViewKeys() {
 	# only left horizontal scrolling, which diffs (wrapped by default) do not use,
 	# and ESC-( still does that. Rewritten every time, so an older file from a
 	# previous version cannot linger.
-	file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.lesskey"
-	printf '#command\nb quit b\n\\kl quit b\n\\e[D quit b\n' >"${file}" 2>/dev/null || return 1
+	file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.${name}"
+	printf '#command\nb quit b\n\\kl quit b\n\\e[D quit b\n%s' "${extra}" >"${file}" 2>/dev/null || return 1
 
 	printf '%s\n' "${file}"
 }
@@ -175,10 +198,11 @@ _lfrCodeViewPage() {
 	if keys="$(_lfrCodeViewKeys)"; then
 		# No -F: a diff that fits one screen must still wait, or there is nowhere to
 		# press b. No -X either, so the diff is cleared and the list comes back clean.
-		_lfrCodeViewDiff "${value}" "${base}" |
-			LESSKEYIN="${keys}" less -R -P"${toolbar}"
+		# The diff comes in through a process substitution, not a pipe, so less is
+		# the foreground process of the pane: the tmux double-click checks for it.
+		LESSKEYIN="${keys}" less -R -P"${toolbar}" < <(_lfrCodeViewDiff "${value}" "${base}")
 
-		[ "${PIPESTATUS[1]}" = "98" ] && return 0
+		[ "$?" = "98" ] && return 0
 		return 1
 	fi
 
@@ -187,19 +211,191 @@ _lfrCodeViewPage() {
 	_lfrCodeViewAgain
 }
 
+# Split "path[:start[:end]]" and echo "path<TAB>start<TAB>end". The end can also
+# come after a dash (Foo.java:10-15). One line gives the same start and end.
+_lfrCodeViewSpec() {
+	local spec="${1}"
+
+	if [[ "${spec}" =~ ^(.+):([0-9]+)[-:]([0-9]+):?$ ]]; then
+		printf '%s\t%s\t%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+	elif [[ "${spec}" =~ ^(.+):([0-9]+):?$ ]]; then
+		printf '%s\t%s\t%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[2]}"
+	else
+		printf '%s\t\t\n' "${spec}"
+	fi
+}
+
+# Echo the path of an awk program that numbers the lines of a file and marks the
+# lines from s to e. Each prefix has 8 columns, so tabs (less -x4) stay aligned.
+_lfrCodeViewNumbers() {
+	local file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.awk"
+
+	cat >"${file}" 2>/dev/null <<-'EOF' || return 1
+		NR >= s && NR <= e { printf "\033[7m%6d>\033[0m \033[1;33m%s\033[0m\n", NR, $0; next }
+		{ printf "\033[2m%6d\033[0m  %s\n", NR, $0 }
+	EOF
+
+	printf '%s\n' "${file}"
+}
+
+# Page one file of the worktree, from the line $3, with the lines $3 to $4 marked.
+# less opens the file itself (LESSOPEN adds the numbers), and v opens the real
+# file in the editor at the line of the jump position (%lj). The built-in v of
+# less stops on a warning for a LESSOPEN file, so v runs the editor through the
+# # command (^P: no "done" message), and R reloads the file after the edit.
+# Returns 0 to go back to the list (b), 1 to leave (q).
+_lfrCodeViewFilePage() {
+	local top="${1}" path="${2}" start="${3}" end="${4}" keys numbers
+	local editor="${VISUAL:-${EDITOR:-nano}}"
+	local toolbar='  %f     <- or b  back     v  edit     / search     double-click  highlight word     q  quit     ?pB%pB\%..'
+	local -a jump=()
+
+	[ -n "${start}" ] && jump=("+${start}g")
+	[ -n "${end}" ] && [ "${end}" -lt "${start}" ] && end="${start}"
+
+	numbers="$(_lfrCodeViewNumbers)" || {
+		echo "lfrCodeView: cannot write the awk program for the line numbers." >&2
+		return 1
+	}
+
+	if keys="$(_lfrCodeViewKeys file.lesskey "v set-mark z\\#^P${editor} +%lj %f\\rR'z"$'\n')"; then
+		(
+			cd "${top}" || exit 1
+			LESSKEYIN="${keys}" \
+				LESSOPEN="|awk -v s=${start:-0} -v e=${end:-0} -f ${numbers} %s" \
+				less -R -x4 -j.25 -P"${toolbar}" "${jump[@]}" -- "${path}"
+		)
+
+		[ "$?" = "98" ] && return 0
+		return 1
+	fi
+
+	awk -v s="${start:-0}" -v e="${end:-0}" -f "${numbers}" "${top}/${path}" |
+		eval "${PAGER:-less -RX}"
+
+	_lfrCodeViewAgain
+}
+
+# Pick one file of the worktree with fzf and echo its path. $1 is the top of the
+# worktree, $2 the query, $3 the preview, $4 the path to start on, and the rest
+# extra ls-files arguments. _lfrPick holds its list in a bash variable, and for
+# the 134,545 files of liferay-portal that takes 7 seconds. A temp file and awk
+# take 0.1 seconds, so this calls fzf directly, with the keys of _lfrPick.
+_lfrCodeViewFilePick() {
+	local top="${1}" query="${2}" preview="${3}" start="${4}" list line selection
+	shift 4
+
+	command -v fzf >/dev/null 2>&1 || {
+		echo "lfrCodeView: the file picker needs fzf; give a path that exists instead." >&2
+		return 1
+	}
+
+	list="$(mktemp)" || return 1
+	git -C "${top}" ls-files --cached "$@" | awk '!seen[$0]++' >"${list}"
+
+	local -a fzfArgs=(
+		--bind='right:accept,left:abort'
+		--border=sharp
+		--exact
+		--exit-0
+		--footer='type a part of the path    up down move    right or enter view    left or esc quit'
+		--height=40%
+		--preview="${preview}"
+		--preview-window='right,60%,wrap'
+		--prompt='file> '
+		--query="${query}"
+		--reverse
+		--scheme=path
+		--select-1
+	)
+
+	# pos() needs the whole list in, which is what --sync waits for.
+	if [ -n "${start}" ]; then
+		line="$(awk -v value="${start}" '$0 == value { print NR; exit }' "${list}")"
+		[ -n "${line}" ] && fzfArgs+=(--sync --bind="start:pos(${line})")
+	fi
+
+	selection="$(fzf "${fzfArgs[@]}" <"${list}")"
+	local status="$?"
+	rm -f "${list}"
+
+	# fzf exits with 1 when nothing matches (--exit-0), and with 130 on Esc.
+	[ "${status}" = "1" ] && [ -n "${query}" ] &&
+		echo "lfrCodeView: no file matches '${query}' (-u adds the untracked files)." >&2
+
+	[ -n "${selection}" ] || return 1
+	printf '%s\n' "${selection}"
+}
+
+# Pick a file of the whole worktree and page it, in a loop like the diffs. $1 is
+# "path[:start[:end]]": an existing path opens at once, another text is the first
+# query of the picker. The lines apply only to the first file, so the files
+# picked after it open at the top. The picker lists the tracked files, and with
+# $2 = 1 the untracked ones too: in liferay-portal that scan takes 3 seconds,
+# against 0.15 for the tracked files.
+_lfrCodeViewFiles() {
+	local top path start end direct="" query="" preview value last=""
+	local -a others=()
+
+	[ "${2:-0}" = "1" ] && others=(--others --exclude-standard)
+
+	top="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+		echo "lfrCodeView: not a git repository." >&2
+		return 1
+	}
+
+	IFS=$'\t' read -r path start end < <(_lfrCodeViewSpec "${1}")
+
+	if [ -n "${path}" ] && [ -f "${path}" ]; then
+		path="$(realpath --relative-to="${top}" -- "${path}")"
+		direct=1
+	elif [ -n "${path}" ] && [ -f "${top}/${path}" ]; then
+		direct=1
+	else
+		query="${path}"
+	fi
+
+	preview="awk 'NR > 300 { exit } { printf \"%5d  %s\\n\", NR, \$0 }' $(printf '%q' "${top}")/{}"
+
+	while true; do
+		if [ -z "${direct}" ]; then
+			value="$(_lfrCodeViewFilePick "${top}" "${query}" "${preview}" "${last}" "${others[@]}")" || break
+
+			[ -n "${last}" ] && { start=""; end=""; }
+			path="${value}"
+		fi
+
+		last="${path}"
+		query=""
+		direct=""
+
+		_lfrCodeViewFilePage "${top}" "${path}" "${start}" "${end}" || break
+	done
+
+	return 0
+}
+
 lfrCodeView() {
-	local allRefs=0 ticket="" arg
+	local allRefs=0 files=0 untracked=0 ticket="" spec="" arg
 
 	while [ "$#" -gt 0 ]; do
 		arg="${1}"
 		case "${arg}" in
 		-h | --help) _lfrCodeViewHelp; return 0 ;;
 		-a | --all) allRefs=1 ;;
+		-f | --file) files=1 ;;
+		-u | --untracked) files=1; untracked=1 ;;
 		-*) echo "lfrCodeView: unknown option '${arg}' (see lfrCodeView -h)." >&2; return 1 ;;
-		*) ticket="${arg^^}" ;;
+		*) ticket="${arg^^}"; spec="${arg}" ;;
 		esac
 		shift
 	done
+
+	# Without -a, an argument is a file: only -a takes a ticket.
+	if [ "${files}" = "1" ] || { [ "${allRefs}" = "0" ] && [ -n "${spec}" ]; }; then
+		_lfrCodeViewFiles "${spec}" "${untracked}"
+		return
+	fi
 
 	local branch
 	branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" || {

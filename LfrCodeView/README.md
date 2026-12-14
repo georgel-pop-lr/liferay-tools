@@ -12,6 +12,7 @@ Loaded as the `lfrCodeView` shell function (short alias `lfrcv`) via the root
 | --- | --- |
 | `lfrCodeView` | Everything about the current branch: your uncommitted changes, the branch against its base, and one line per commit it adds. |
 | `lfrCodeView -a [ticket]` | That ticket's commits on **every** ref instead: the copy on master, the backports on release branches. The ticket defaults to the one in the branch name (`LPD-12345-fix` -> `LPD-12345`). `--all` is the long form; `-h`/`--help` prints usage. |
+| `lfrCodeView [-f] [-u] [path[:line[:end]]]` | A file of the whole worktree instead. See [View a file](#view-a-file). |
 
 On a ticket branch that is what you want by default:
 
@@ -84,6 +85,48 @@ way.
 There is no ticket filter on the branch listing, on purpose: every commit the
 branch adds on top of its base is the change, so the range already says it. The
 ticket only matters for `-a`, which has to search all of history.
+
+## View a file
+
+`lfrCodeView` with a path views a file of the worktree, not a diff. Without `-a`,
+an argument is always a file. `-f` alone opens the picker on all the files.
+`-u` adds the untracked files to the picker. It is not the default: in
+liferay-portal the scan of the untracked files takes about 3 seconds, and the
+list of the tracked files (134,545) takes 0.15 seconds.
+
+| Argument | Effect |
+| --- | --- |
+| `Foo.java` | A path that exists (from the current folder or the top of the worktree) opens at once, also an untracked one. Other text is the query of a picker over each tracked file of the worktree. |
+| `Foo.java:10` | Opens at line 10, and marks it. |
+| `Foo.java:10:15` or `Foo.java:10-15` | Opens at line 10, and marks the lines 10 to 15. |
+
+The line applies only to the first file. If one file matches the query, it opens
+at once (`fzf --select-1`). The file picker needs `fzf`. It calls `fzf` directly on a
+temp file, not through `_lfrPick`: `_lfrPick` holds the list in a bash variable,
+and for liferay-portal that takes 7 seconds, against 0.3 seconds with the file. The file view shows the line numbers and a toolbar
+with the keys:
+
+| Key | Effect |
+| --- | --- |
+| `←` or `b` | Back to the list, on the same file. |
+| `v` | Edit the file at the current line, in `VISUAL`, then `EDITOR`, then `nano`. less reloads the file after the edit, and keeps the place. |
+| `/` | Search. |
+| `q` | Quit. |
+
+less opens the file itself, and `LESSOPEN` adds the line numbers and the marks.
+The built-in `v` of less stops on a warning for a `LESSOPEN` file. So `v` runs the
+editor through the `#` command of less, with `%lj` (the line at the jump
+position). Tabs show 4 columns wide (`less -x4`).
+
+### Highlight a word
+
+In tmux, a double-click on a word in less searches that word as plain text
+(`/` and `^R`). less then highlights each occurrence. `n` and `N` go to the next
+and the previous one, and `Esc` `u` clears the highlight. The word also goes to
+the clipboard, as before. The binding is `DoubleClick1Pane` in `~/.tmux.conf`
+(dev-config). It acts only when the program of the pane is `less` or `man`. So
+the diff view starts less with a process substitution, not a pipe: with a pipe,
+tmux sees `bash`.
 
 ## Base ref
 
