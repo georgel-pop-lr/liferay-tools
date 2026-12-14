@@ -106,6 +106,20 @@ _lfrCodeViewHelp() {
 	EOF
 }
 
+# Show the loading step $1 on one line of the terminal, in place of the step
+# before it. With no argument, clear the line. In a big worktree the start can
+# be slow (git status scans each file), so the steps show what runs. Nothing
+# shows when stderr is not a terminal.
+_lfrCodeViewStep() {
+	[ -t 2 ] || return 0
+
+	if [ -n "${1:-}" ]; then
+		printf '\r\033[K\033[2mlfrCodeView: %s...\033[0m' "${1}" >&2
+	else
+		printf '\r\033[K' >&2
+	fi
+}
+
 # Echo the first base ref that exists, to compare the branch against.
 _lfrCodeViewBase() {
 	local ref
@@ -751,7 +765,9 @@ _lfrCodeViewMainPick() {
 
 	dir="$(mktemp -d)" || return 1
 	printf '%s\n' "${entries}" >"${dir}/entries"
+	_lfrCodeViewStep "read the files of the worktree"
 	git -C "${top}" ls-files --cached >"${dir}/files"
+	_lfrCodeViewStep
 	_lfrCodeViewMatches >"${dir}/matches.awk" || return 1
 
 	# A script file: fzf reads the text of a --bind for its own actions. The temp
@@ -858,14 +874,18 @@ lfrCodeView() {
 			return 1
 		fi
 
+		_lfrCodeViewStep "read the commits of ${ticket} on each ref"
 		entries="$(_lfrCodeViewCommits --all --grep="${ticket}" --regexp-ignore-case)"
+		_lfrCodeViewStep
 
 		if [ -z "${entries}" ]; then
 			echo "lfrCodeView: no commit names ${ticket} on any ref (fetch first?)." >&2
 			return 1
 		fi
 	else
+		_lfrCodeViewStep "1/3 find the base ref"
 		base="$(_lfrCodeViewBase)" || {
+			_lfrCodeViewStep
 			echo "lfrCodeView: no base ref found; set LFR_CODE_VIEW_BASE." >&2
 			return 1
 		}
@@ -873,8 +893,11 @@ lfrCodeView() {
 		# Every commit the branch adds is the change under review, so no ticket and
 		# no grep: the range says it.
 		local commits
+		_lfrCodeViewStep "2/3 read the commits on top of ${base}"
 		commits="$(_lfrCodeViewCommits "${base}..HEAD")"
+		_lfrCodeViewStep "3/3 read the local changes (git status)"
 		count="$(git status --porcelain | grep -c .)"
+		_lfrCodeViewStep
 
 		[ "${count}" -gt 0 ] &&
 			entries="$(_lfrCodeViewLine local "local" "uncommitted" "${count} file(s), untracked included")"

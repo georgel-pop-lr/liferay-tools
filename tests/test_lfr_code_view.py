@@ -677,6 +677,62 @@ class FirstHunkTest(LfrCodeViewTestCase):
 		self.assertEqual("    10>~ten", view[10])
 
 
+class StepTest(LfrCodeViewTestCase):
+
+	def stderr_in_a_terminal(self, script):
+		"""Run the script with stderr in a pseudo terminal, and return what it shows."""
+		main, secondary = pty.openpty()
+
+		try:
+			subprocess.run(
+				["bash", "-c", PRELUDE + script], cwd=self.repo, env=self.env(),
+				stderr=secondary, stdout=subprocess.DEVNULL, timeout=60)
+		finally:
+			os.close(secondary)
+
+		output = b""
+
+		while select.select([main], [], [], 0.5)[0]:
+			try:
+				chunk = os.read(main, 65536)
+			except OSError:
+				break
+
+			if not chunk:
+				break
+
+			output += chunk
+
+		os.close(main)
+
+		return output.decode()
+
+	def test_nothing_shows_when_stderr_is_not_a_terminal(self):
+		result = self.bash('_lfrCodeViewStep "read"; _lfrCodeViewStep')
+
+		self.assertEqual(0, result.returncode)
+		self.assertEqual("", result.stderr)
+
+	def test_the_start_shows_each_step_and_clears_the_line(self):
+		self.commit({"a.txt": "a\n"}, "A")
+		self.git("branch", "base")
+		self.commit({"a.txt": "b\n"}, "B")
+		write(os.path.join(self.repo, "a.txt"), "local\n")
+
+		shown = self.stderr_in_a_terminal('LFR_CODE_VIEW_BASE=base lfrCodeView')
+		steps = re.findall(r"lfrCodeView: ([^.]*)\.\.\.", strip(shown))
+
+		self.assertEqual(
+			[
+				"1/3 find the base ref", "2/3 read the commits on top of base",
+				"3/3 read the local changes (git status)", "read the files of the worktree"],
+			steps)
+		# The test has no controlling terminal, so the width check writes an error
+		# after the steps: look for the clear right after the last step.
+		self.assertIn(
+			"read the files of the worktree..." + ESC + "[0m\r" + ESC + "[K", shown)
+
+
 class OptionsTest(LfrCodeViewTestCase):
 
 	def setUp(self):

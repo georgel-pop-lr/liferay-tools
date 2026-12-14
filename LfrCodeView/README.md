@@ -28,6 +28,11 @@ view> local   uncommitted         2 file(s), untracked included
 
 ## What the picker offers
 
+Before the list opens, one line shows each loading step: the base ref, the
+commits, the local changes (`git status`), and the files of the worktree. In
+liferay-portal, `git status` is the slow step: 2 seconds, and 9 seconds or more
+when the files are not in the disk cache.
+
 The same picker `lfrRepos` uses (`fzf`, or a numbered menu when `fzf` is missing),
 with the highlighted entry previewed in the side pane: a diffstat for a commit
 or the branch range, `git status --short` for the local entry. With exactly one
