@@ -87,6 +87,10 @@ less has only one line for its prompt and does not wrap it, so the view shows
 only the keys that fit the width of the screen, in the order of use (`b`, `v`,
 `q` first). The width is read when the view opens.
 
+Each key shows as two buttons, as in the tmux bar: the keys on yellow, such as
+`esc|b`, then the label on grey, such as `back` (`less -R` shows the colors of
+the prompt).
+
 In tmux the keys of the bottom line are clickable: a click on a key pushes it
 (`back`, `edit`, `quit`, `open a file`, `search`, `n` `N` next). `Esc` also goes
 back to the list. tmux does both while a view of lfrCodeView runs (pane option

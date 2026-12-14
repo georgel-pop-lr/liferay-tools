@@ -240,18 +240,25 @@ _lfrCodeViewWidth() {
 }
 
 # Echo the prompt of less for a view: the percent, then each key of $@ that
-# fits the width of the screen, in that order. less has one line for the
-# prompt, with no wrap, and when the line is too long it cuts the start, so
-# the percent and b would be lost. A key that does not fit is left out.
+# fits the width of the screen, in that order. Each argument is "keys label",
+# such as "esc|b back": the keys show as a yellow button and the label as a grey
+# button after it, as in the tmux bar (less -R shows the colors of a prompt).
+# less has one line for the prompt, with no wrap, and when the line is too long
+# it cuts the start, so the percent and b would be lost. A key that does not
+# fit is left out.
 _lfrCodeViewPrompt() {
-	local width prompt='?pB%pB\%:-.' used=4 key
+	local width prompt='?pB%pB\%:-.' used=4 key keys label
 
 	width="$(_lfrCodeViewWidth)"
 
 	for key in "$@"; do
-		[ $((used + 3 + ${#key})) -lt "${width}" ] || continue
-		prompt="${prompt}   ${key}"
-		used=$((used + 3 + ${#key}))
+		keys="${key%% *}"
+		label="${key#* }"
+
+		# A space, then " keys " and " label ".
+		[ $((used + 5 + ${#keys} + ${#label})) -lt "${width}" ] || continue
+		prompt="${prompt} "$'\e[1;30;43m'" ${keys} "$'\e[0;97;100m'" ${label} "$'\e[0m'
+		used=$((used + 5 + ${#keys} + ${#label}))
 	done
 
 	printf '%s\n' "${prompt}"
@@ -343,7 +350,7 @@ _lfrCodeViewPage() {
 	# The keys are on the bottom line, the percent first, as many as fit.
 	local toolbar
 
-	toolbar="$(_lfrCodeViewPrompt 'esc b back' 'v edit' 'q quit' 'o open a file' '/ search' 'n N next' 'double-click highlight')"
+	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 'o open a file' '/ search' 'n|N next' 'double-click highlight')"
 
 	# v runs the editor on the file and the line of the top line of the screen
 	# (%lt), and the mark z keeps the place. The paths come in the environment: in
@@ -423,7 +430,7 @@ _lfrCodeViewFilePage() {
 	local toolbar
 	local -a jump=()
 
-	toolbar="$(_lfrCodeViewPrompt 'esc b back' 'v edit' 'q quit' '/ search' 'n N next' 'double-click highlight')"
+	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' '/ search' 'n|N next' 'double-click highlight')"
 
 	[ -n "${end}" ] && [ "${end}" -lt "${start}" ] && end="${start}"
 

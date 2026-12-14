@@ -577,6 +577,14 @@ class OptionsTest(LfrCodeViewTestCase):
 		self.assertEqual("sub/Foo.java\n", read(os.path.join(self.root, "fzf.input")))
 
 
+def buttons(*keys):
+	# The keys as _lfrCodeViewPrompt draws them: a yellow button with the keys,
+	# then a grey button with the label.
+	return "".join(
+		" \x1b[1;30;43m %s \x1b[0;97;100m %s \x1b[0m" % tuple(key.split(" ", 1))
+		for key in keys)
+
+
 class PromptTest(LfrCodeViewTestCase):
 
 	def prompt(self, *keys):
@@ -589,18 +597,20 @@ class PromptTest(LfrCodeViewTestCase):
 		return result.stdout.rstrip("\n")
 
 	def test_the_percent_comes_first(self):
-		self.assertEqual("?pB%pB\\%:-.   b back   q quit", self.prompt("b back", "q quit"))
+		self.assertEqual(
+			"?pB%pB\\%:-." + buttons("esc|b back", "q quit"),
+			self.prompt("esc|b back", "q quit"))
 
 	def test_a_key_that_does_not_fit_is_left_out(self):
-		# Without a terminal the width is 80: the percent and 4 keys of 13
-		# characters with their gaps take 68 columns. A fifth key does not fit,
-		# but the short key after it fits.
-		keys = ["key%d %s" % (number, "x" * 8) for number in range(1, 6)]
+		# Without a terminal the width is 80: the percent and 4 buttons of 16
+		# columns with their gaps take 68 columns. A fifth key does not fit, but
+		# the short key after it fits.
+		keys = ["key%d %s" % (number, "x" * 7) for number in range(1, 6)]
 
 		prompt = self.prompt(*keys + ["q quit"])
 
 		self.assertEqual(
-			"?pB%pB\\%:-.   " + "   ".join(keys[:4]) + "   q quit", prompt)
+			"?pB%pB\\%:-." + buttons(*keys[:4] + ["q quit"]), prompt)
 
 
 class HeaderTest(LfrCodeViewTestCase):
@@ -663,7 +673,9 @@ class PageTest(LfrCodeViewTestCase):
 		diff = read(os.path.join(self.root, "less.log.file")).splitlines()
 
 		self.assertIn(
-			"ARG -P?pB%pB\\%:-.   esc b back   v edit   q quit   o open a file   / search   n N next\n",
+			"ARG -P?pB%pB\\%:-." + buttons(
+				"esc|b back", "v edit", "q quit", "o open a file", "/ search",
+				"n|N next") + "\n",
 			log)
 		self.assertIn("commit " + self.sha, diff[0])
 
@@ -679,7 +691,8 @@ class PageTest(LfrCodeViewTestCase):
 		# numbered copy, so it knows the size and shows the percent.
 		self.assertIn("ARG --header=1", log)
 		self.assertIn("ARG +3g", log)
-		self.assertIn("ARG -P?pB%pB\\%:-.   esc b back   v edit   q quit", log)
+		self.assertIn(
+			"ARG -P?pB%pB\\%:-." + buttons("esc|b back", "v edit", "q quit"), log)
 
 		view = read(os.path.join(self.root, "less.log.file")).splitlines()
 
