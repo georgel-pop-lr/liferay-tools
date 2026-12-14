@@ -472,12 +472,13 @@ _lfrCodeViewFilePage() {
 	# %lj again, and the render script writes the view again after the edit,
 	# before less reloads it (R). The rows are a number, and the paths come in the
 	# environment: in a # command less reads ".", "?", and ":" as prompt
-	# characters. The keys are on the bottom line, as in a diff.
+	# characters. In a file shorter than the jump line (-j.25), %lj is "?": v
+	# then opens the first line. The keys are on the bottom line, as in a diff.
 	header="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.header"
 	rows="$(_lfrCodeViewHeader "${header}" "${path}")"
 	[ -n "${start}" ] && jump=("+$((start + rows))g")
 
-	if keys="$(_lfrCodeViewKeys file.lesskey "v set-mark z\\#^P\${LFR_CODE_VIEW_EDITOR} +\$((%lj - ${rows})) \"\${LFR_CODE_VIEW_PATH}\"; sh \"\${LFR_CODE_VIEW_RENDER}\"\\rR'z"$'\n')" &&
+	if keys="$(_lfrCodeViewKeys file.lesskey "v set-mark z\\#^Pl=\"%lj\"; [ \"\$l\" -gt ${rows} ] 2>/dev/null || l=$((rows + 1)); \${LFR_CODE_VIEW_EDITOR} +\$((l - ${rows})) \"\${LFR_CODE_VIEW_PATH}\"; sh \"\${LFR_CODE_VIEW_RENDER}\"\\rR'z"$'\n')" &&
 		view="$(mktemp "${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.view.XXXXXX")"; then
 		render="${view}.sh"
 		printf 'awk -v h=%q -v s=%q -v e=%q -f %q %q >%q\n' "${header}" "${start:-0}" \

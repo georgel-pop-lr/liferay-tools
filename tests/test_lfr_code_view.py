@@ -730,7 +730,8 @@ class PageTest(LfrCodeViewTestCase):
 		keys = read(os.path.join(self.tmp, "lfr-code-view.tester.file.lesskey"))
 
 		self.assertIn(
-			"v set-mark z\\#^P${LFR_CODE_VIEW_EDITOR} +$((%lj - 1)) "
+			"v set-mark z\\#^Pl=\"%lj\"; [ \"$l\" -gt 1 ] 2>/dev/null || l=2; "
+			"${LFR_CODE_VIEW_EDITOR} +$((l - 1)) "
 			"\"${LFR_CODE_VIEW_PATH}\"; sh \"${LFR_CODE_VIEW_RENDER}\"\\rR'z\n",
 			keys)
 
