@@ -73,10 +73,10 @@ view> Playwright
 - Each key puts the cursor on the first row. `↑` on the first row goes to the
   last row, and `↓` on the last row goes to the first (`fzf --cycle`).
 - If no row matches, `→` and `enter` do nothing, and the list stays open.
-- The lists leave the mouse to the terminal (`fzf --no-mouse`), so a drag
-  selects text, as in a view. A click does not select a row. In tmux the wheel
-  moves the cursor one row a step: while a list runs, lfrCodeView sets the pane
-  option `@lfr_code_view_list`, and `~/.tmux.conf` reads it.
+- In the lists a click selects a row and the wheel moves the cursor (the mouse
+  of `fzf`). In tmux a drag selects text and copies it, as in a view: while a
+  list runs, lfrCodeView sets the pane option `@lfr_code_view_list`, and
+  `~/.tmux.conf` then takes the drag from `fzf`.
 
 ## The loop and its toolbar
 
