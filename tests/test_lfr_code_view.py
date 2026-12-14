@@ -491,7 +491,7 @@ class MainPickTest(LfrCodeViewTestCase):
 			'--bind=right:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept', args)
 		self.assertIn(
 			'--bind=q:transform:[ -z "${FZF_QUERY}" ] && echo abort || echo "put(q)"', args)
-		self.assertIn("--bind=esc:ignore", args)
+		self.assertFalse([arg for arg in args if arg.startswith("--bind=esc:")], args)
 		self.assertFalse([arg for arg in args if "left:abort" in arg], args)
 		self.assertIn("--no-sort", args)
 		self.assertTrue(
@@ -638,7 +638,7 @@ class FooterClickTest(LfrCodeViewTestCase):
 		self.assertEqual("down", self.click("down"))
 		self.assertEqual("accept", self.click("→|enter"))
 		self.assertEqual("accept", self.click("view"))
-		self.assertEqual("abort", self.click("q|ctrl-c"))
+		self.assertEqual("abort", self.click("esc|q"))
 		self.assertEqual("abort", self.click("←|esc"))
 
 	def test_view_does_nothing_with_no_row_and_other_words_do_nothing(self):

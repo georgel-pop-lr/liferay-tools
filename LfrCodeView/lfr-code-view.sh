@@ -71,7 +71,7 @@ _lfrCodeViewHelp() {
 		file on top. The arrows drive the whole thing:
 
 		  in the list   up/down move    right or enter view
-		                q quit (in an empty search input), or ctrl-c
+		                esc or ctrl-c quit, and q in an empty search input
 		  in a diff     left, esc, or b back to the list    q quit
 		                v edit the file of the top line of the screen, at
 		                that line (a header line opens the first change of
@@ -256,7 +256,7 @@ _lfrCodeViewButtons() {
 # key or its label does what the key does. The other words of a footer do
 # nothing.
 _lfrCodeViewFooterClick() {
-	printf '%s\n' 'click-footer:transform:case "${FZF_CLICK_FOOTER_WORD}" in "↑"|up) echo up ;; "↓"|down) echo down ;; "→|enter"|view) [ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept ;; "←|esc"|"q|ctrl-c"|quit) echo abort ;; esac'
+	printf '%s\n' 'click-footer:transform:case "${FZF_CLICK_FOOTER_WORD}" in "↑"|up) echo up ;; "↓"|down) echo down ;; "→|enter"|view) [ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept ;; "←|esc"|"esc|q"|quit) echo abort ;; esac'
 }
 
 # Echo the prompt of less for a view: the percent, then each key of $@ that
@@ -720,21 +720,19 @@ _lfrCodeViewMainPick() {
 
 	# Enter and right do nothing when no row matches, so the list stays. The list
 	# comes from the reload (--disabled), and there accept-non-empty still exits.
-	# Only q in an empty search input and ctrl-c quit: left moves in the input,
-	# and esc does nothing.
+	# Esc, ctrl-c, and q in an empty search input quit: left moves in the input.
 	local -a fzfArgs=(
 		--ansi
 		--bind='enter:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept'
 		--bind='right:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept'
 		--bind='q:transform:[ -z "${FZF_QUERY}" ] && echo abort || echo "put(q)"'
-		--bind='esc:ignore'
 		--bind="change:first+reload(sh ${dir}/list {q})"
 		--border=sharp
 		--cycle
 		--delimiter=$'\t'
 		--disabled
 		--bind="$(_lfrCodeViewFooterClick)"
-		--footer="type: the commits, from 3 letters also the files"$'\n'"$(_lfrCodeViewButtons '↑ up' '↓ down' '→|enter view' 'q|ctrl-c quit')"
+		--footer="type: the commits, from 3 letters also the files"$'\n'"$(_lfrCodeViewButtons '↑ up' '↓ down' '→|enter view' 'esc|q quit')"
 		--height="${height}"
 		--no-sort
 		--preview="${preview}"
