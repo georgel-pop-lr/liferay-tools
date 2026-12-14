@@ -95,6 +95,10 @@ lfrTools() {
 		Code
 		  lfrCodeView   pick a commit (or your local changes) and diff it, or view a file:line
 
+		Claude
+		  lfrSummary    start a new Claude session from an auto summary of an
+		                idle session (lists them, then you pick one)
+
 		Pull requests
 		  lfrPulls      the four queues a pull travels: yours on the Brian
 		                mirror, your team's fork, your own fork, and your EE
