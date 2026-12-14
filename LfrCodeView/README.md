@@ -87,6 +87,7 @@ less has only one line for its prompt and does not wrap it, so the view shows
 only the keys that fit the width of the screen, in the order of use (`b`, `v`,
 `q` first). The width is read when the view opens.
 
+The keys of the lists (their footers and the more row) show the same buttons.
 Each key shows as two buttons, as in the tmux bar: the keys on yellow, such as
 `esc|b`, then the label on grey, such as `back` (`less -R` shows the colors of
 the prompt).

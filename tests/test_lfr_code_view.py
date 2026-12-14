@@ -428,7 +428,7 @@ class MainPickTest(LfrCodeViewTestCase):
 
 		self.assertEqual(
 			"more:5\t" + ESC + "[38;5;117mmore   " + ESC + "[0m 2 more files  " +
-			ESC + "[2menter shows 5 more" + ESC + "[0m",
+			ESC + "[1;30;43m →|enter " + ESC + "[0;97;100m 5 more " + ESC + "[0m",
 			listed[5])
 
 	def test_a_bigger_limit_shows_more_files_and_starts_on_the_first_new_one(self):

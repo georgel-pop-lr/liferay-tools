@@ -169,7 +169,7 @@ _lfrCodeViewAgain() {
 
 	[ -t 0 ] || return 1
 
-	printf '\n[<- or b] back to the list   [q] quit > ' >&2
+	printf '\n%s > ' "$(_lfrCodeViewButtons '←|b back' 'q quit')" >&2
 
 	# Ignore any other key and wait for the next one, so a stray key does not quit.
 	while true; do
@@ -239,10 +239,22 @@ _lfrCodeViewWidth() {
 	printf '%s\n' "${width}"
 }
 
+# Echo each key of $@ as two buttons, as in the tmux bar, with a space between
+# the keys. Each argument is "keys label", such as "esc|b back": the keys show
+# on yellow and the label on grey. less -R and fzf show the colors.
+_lfrCodeViewButtons() {
+	local key buttons=""
+
+	for key in "$@"; do
+		buttons="${buttons}${buttons:+ }"$'\e[1;30;43m'" ${key%% *} "$'\e[0;97;100m'" ${key#* } "$'\e[0m'
+	done
+
+	printf '%s\n' "${buttons}"
+}
+
 # Echo the prompt of less for a view: the percent, then each key of $@ that
 # fits the width of the screen, in that order. Each argument is "keys label",
-# such as "esc|b back": the keys show as a yellow button and the label as a grey
-# button after it, as in the tmux bar (less -R shows the colors of a prompt).
+# such as "esc|b back", drawn by _lfrCodeViewButtons.
 # less has one line for the prompt, with no wrap, and when the line is too long
 # it cuts the start, so the percent and b would be lost. A key that does not
 # fit is left out.
@@ -257,7 +269,7 @@ _lfrCodeViewPrompt() {
 
 		# A space, then " keys " and " label ".
 		[ $((used + 5 + ${#keys} + ${#label})) -lt "${width}" ] || continue
-		prompt="${prompt} "$'\e[1;30;43m'" ${keys} "$'\e[0;97;100m'" ${label} "$'\e[0m'
+		prompt="${prompt} $(_lfrCodeViewButtons "${key}")"
 		used=$((used + 5 + ${#keys} + ${#label}))
 	done
 
@@ -503,7 +515,7 @@ _lfrCodeViewFilePick() {
 		--cycle
 		--exact
 		--exit-0
-		--footer='type a part of the path    up down move    right or enter view    left or esc quit'
+		--footer="type a part of the path"$'\n'"$(_lfrCodeViewButtons '↑|↓ move' '→|enter view' '←|esc quit')"
 		--height=40%
 		--preview="${preview}"
 		--preview-window='right,60%,wrap'
@@ -673,7 +685,7 @@ _lfrCodeViewMainPick() {
 			-v off="${LFR_PICK_COLOR_OFF}" -f ${dir}/matches.awk ${dir}/files |
 			sort -t "\$(printf '\\t')" -k1,1n -k2,2n -k3,3n | cut -f4- |
 			awk -v n="\${2:-5}" -v on="${LFR_PICK_COLOR_BRANCH}" -v off="${LFR_PICK_COLOR_OFF}" \\
-				'NR <= n { print; next } END { if (NR > n) printf "more:%d\\t%smore   %s %d more files  \\033[2menter shows 5 more\\033[0m\\n", n, on, off, NR - n }'
+				'NR <= n { print; next } END { if (NR > n) printf "more:%d\\t%smore   %s %d more files  \\033[1;30;43m →|enter \\033[0;97;100m 5 more \\033[0m\\n", n, on, off, NR - n }'
 		awk -v q="\${1}" -f ${dir}/matches.awk ${dir}/entries
 	EOF
 
@@ -697,7 +709,7 @@ _lfrCodeViewMainPick() {
 		--cycle
 		--delimiter=$'\t'
 		--disabled
-		--footer=$'type: the commits, from 3 letters also the files\nup down move   right view   q (empty input) or ctrl-c quit\nin a view: esc b back   v edit   q quit'
+		--footer="type: the commits, from 3 letters also the files"$'\n'"$(_lfrCodeViewButtons '↑|↓ move' '→|enter view' 'q|ctrl-c quit')"$'\n'"in a view: $(_lfrCodeViewButtons 'esc|b back' 'v edit' 'q quit')"
 		--height="${height}"
 		--no-sort
 		--preview="${preview}"
