@@ -320,8 +320,11 @@ class Weigher:
 				"__generated__" in path or "/.releng/" in path):
 			return True
 
+		# Rest Builder writes "@generated" after the imports, often after
+		# line 40 of the patch, so read the full patch.
+
 		added = "\n".join(
-			line for line in (file.get("patch") or "").split("\n")[:40]
+			line for line in (file.get("patch") or "").split("\n")
 			if line.startswith("+")).lower()
 
 		return "@generated" in added or self._is_generated_at_upstream(path)

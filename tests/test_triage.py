@@ -327,6 +327,42 @@ class ClassifyTest(unittest.TestCase):
 		self.assertAlmostEqual(self.classify(3, 1)[2], 0.75)
 
 
+class IsNoiseTest(unittest.TestCase):
+
+	def setUp(self):
+		self.weigher = triage.Weigher(
+			{"master_clone": "/nowhere", "upstream": "liferay/liferay-portal"},
+			MERGE_BASE)
+
+		patcher = mock.patch.object(
+			self.weigher, "_is_generated_at_upstream", return_value=False)
+
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def file(self, lines):
+		return {
+			"filename": "a/BaseContentSetResourceImpl.java",
+			"patch": "\n".join(["@@ -0,0 +1,100 @@"] + lines),
+		}
+
+	def test_generated_after_line_40(self):
+
+		# Rest Builder writes "@generated" after the imports.
+
+		lines = ["+import a.B%d;" % index for index in range(63)]
+
+		self.assertTrue(
+			self.weigher._is_noise(self.file(lines + ["+ * @generated"])))
+
+	def test_generated_in_a_context_line_is_not_noise(self):
+		self.assertFalse(
+			self.weigher._is_noise(self.file([" * @generated", "+int a;"])))
+
+	def test_code_without_marker_is_not_noise(self):
+		self.assertFalse(self.weigher._is_noise(self.file(["+int a;"])))
+
+
 class TotalLoadTest(unittest.TestCase):
 	LOAD = {"completed": 100, "open_decayed": 5.5, "open_flat": 40}
 

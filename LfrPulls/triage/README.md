@@ -58,8 +58,9 @@ script uses the file list of the pull, and the report says "may be inflated".
 
 The script ignores these files:
 
-- Files with `@generated` in the added lines, or in the first 20 lines of the
-  file on upstream master.
+- Files with `@generated` in any added line of the patch, or in the first 20
+  lines of the file on upstream master. Rest Builder writes `@generated` after
+  the imports, often after line 40 of the patch.
 - Lock files, `package.json`, `CHANGELOG.md`, `Language_*.properties`, files
   under `__generated__` or `.releng`.
 - Images, fonts, Jest snapshots, and Poshi files (`macro`, `path`, `testcase`).
