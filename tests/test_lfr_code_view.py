@@ -384,6 +384,34 @@ class DiffMapTest(LfrCodeViewTestCase):
 	def test_deleted_file_has_no_line(self):
 		self.assertEqual("", self.at("-x"))
 
+	def stat(self, path):
+		return next(line for line in self.plain if line.startswith(" " + path + " "))
+
+	def test_stat_line_maps_to_its_file(self):
+		self.assertEqual("b.txt\t1", self.at(self.stat("b.txt")))
+		self.assertEqual("a.txt\t8", self.at(self.stat("a.txt")))
+
+	def test_stat_line_of_a_deleted_file_maps_to_the_first_hunk(self):
+		self.assertEqual("a.txt\t8", self.at(self.stat("gone.txt")))
+
+	def test_stat_line_of_a_renamed_file(self):
+		os.makedirs(os.path.join(self.repo, "dir", "old"))
+		self.commit({"c.txt": self.lines(30), "dir/old/d.txt": self.lines(30)}, "C and D")
+		self.git("mv", "c.txt", "e.txt")
+		self.git("mv", "dir/old", "dir/new")
+		sha = self.commit(
+			{
+				"e.txt": self.lines(30).replace("line 5\n", "five\n"),
+				"dir/new/d.txt": self.lines(30).replace("line 20\n", "twenty\n"),
+			},
+			"Rename")
+
+		self.bash('_lfrCodeViewDiff "commit:${SHA}" "" >diff.txt', {"SHA": sha})
+		self.plain = self.bash("sed 's/\\x1b\\[[0-9;]*m//g' diff.txt").stdout.splitlines()
+
+		self.assertEqual("e.txt\t2", self.at(self.stat("c.txt => e.txt")))
+		self.assertEqual("dir/new/d.txt\t17", self.at(self.stat("dir/{old => new}/d.txt")))
+
 
 class DiffEditTest(LfrCodeViewTestCase):
 

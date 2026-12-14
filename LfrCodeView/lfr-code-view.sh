@@ -78,8 +78,9 @@ _lfrCodeViewHelp() {
 		                esc or ctrl-c quit, and q in an empty search input
 		  in a diff     left, esc, or b back to the list    q quit
 		                v edit the file of the top line of the screen, at
-		                that line (a header line opens the first change of
-		                the next file). It is the copy in the worktree, so
+		                that line (a line of the stat opens the first change
+		                of its file, another header line the first change
+		                of the next file). It is the copy in the worktree, so
 		                for an old commit the line can be moved.
 		                o open a file of this diff (a picker over its files,
 		                in the worktree as they are now). The file opens on
@@ -322,28 +323,52 @@ _lfrCodeViewHeader() {
 }
 
 # Echo the path of an awk program that maps a line of a diff to the file and the
-# line in the new version: "path<TAB>line". t is the line of the diff. A line in
-# the header (the commit message, the stat, diff --git, ---, +++) maps to the
-# first line of the next hunk. A removed line maps to the new line at its place.
+# line in the new version: "path<TAB>line". t is the line of the diff. A line of
+# the stat (" path | 4 ++") maps to the first line of the first hunk of that
+# path. Another line in the header (the commit message, diff --git, ---, +++)
+# maps to the first line of the next hunk. If the path of a stat line has no
+# hunk (a deleted or a binary file), it maps as another header line. A removed
+# line maps to the new line at its place.
 _lfrCodeViewDiffMap() {
 	local file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.diffmap.awk"
 
 	cat >"${file}" 2>/dev/null <<-'EOF' || return 1
+		# The new path of a stat line: "a => b" is b, "x/{a => b}/y" is x/b/y.
+		function statPath(text,    i, path, inner) {
+			i = index(text, " | ")
+			if (!i || substr(text, i + 3) !~ /^ *([0-9]+|Bin)/) return ""
+			path = substr(text, 2, i - 1)
+			sub(/ +$/, "", path)
+			if (match(path, /\{[^}]* => [^}]*\}/)) {
+				inner = substr(path, RSTART + 1, RLENGTH - 2)
+				sub(/.* => /, "", inner)
+				path = substr(path, 1, RSTART - 1) inner substr(path, RSTART + RLENGTH)
+				gsub(/\/\/+/, "/", path)
+				sub(/^\//, "", path)
+			}
+			else if (path ~ / => /) sub(/.* => /, "", path)
+			return path
+		}
+		function found(path, at) {
+			if (target == "" || path == target) { print path "\t" (at ? at : 1); done = 1; exit }
+			if (other == "") other = path "\t" (at ? at : 1)
+		}
 		{ gsub(/\033\[[0-9;]*[mK]/, "") }
-		NR == t { want = 1 }
+		NR == t { want = 1; if (!hunk && /^ /) target = statPath($0) }
 		/^diff --git / { file = ""; hunk = 0; next }
 		!hunk && /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); if (file == "/dev/null") file = ""; next }
 		/^@@ / {
 			hunk = 1
 			match($0, /\+[0-9]+/)
 			n = substr($0, RSTART + 1, RLENGTH - 1) + 0
-			if (want && file != "") { print file "\t" (n ? n : 1); exit }
+			if (want && file != "") found(file, n)
 			next
 		}
 		!hunk { next }
 		/^[ +]/ { line = n++ }
 		/^-/ { line = n }
-		want && file != "" { print file "\t" (line ? line : 1); exit }
+		want && file != "" && target == "" { found(file, line) }
+		END { if (!done && other != "") print other }
 	EOF
 
 	printf '%s\n' "${file}"
