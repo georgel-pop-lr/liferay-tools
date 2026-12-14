@@ -48,7 +48,7 @@ commits.
 The search input of the picker searches the entries. From 3 characters, the 5
 best tracked files that match also come on top, and the entries stay under
 them, so you see both. If more files match, a `more` row after the files tells
-how many are left, and `→` or `enter` on it shows 50 more, with the cursor on
+how many are left, and `→` or `enter` on it shows 5 more, with the cursor on
 the first new file. With 1 or 2 characters nearly each file of liferay-portal
 matches, so only the entries show.
 
@@ -72,8 +72,11 @@ view> Playwright
   A new text shows 5 files again.
 - Each key puts the cursor on the first row. `↑` on the first row goes to the
   last row, and `↓` on the last row goes to the first (`fzf --cycle`).
-- The list takes the mouse: a click selects a row. In tmux, Ctrl + drag selects
-  text of the list and copies it (the binding is in `~/.tmux.conf`).
+- If no row matches, `→` and `enter` do nothing, and the list stays open.
+- The lists leave the mouse to the terminal (`fzf --no-mouse`), so a drag
+  selects text, as in a view. A click does not select a row. In tmux the wheel
+  moves the cursor one row a step: while a list runs, lfrCodeView sets the pane
+  option `@lfr_code_view_list`, and `~/.tmux.conf` reads it.
 
 ## The loop and its toolbar
 

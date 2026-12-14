@@ -18,7 +18,7 @@ The tests prove that:
 - The diff edit script opens the editor on that file and line, and tells when
   there is no file.
 - The search input lists the 5 best files from 3 characters, then a more row
-  that shows 50 more, on top of the entries, with the name first, and filters the entries by the query.
+  that shows 5 more, on top of the entries, with the name first, and filters the entries by the query.
 - _lfrCodeViewEntryFiles lists the files of a commit, a range, and the local
   changes that still exist.
 - An argument of lfrCodeView is a file, and a path that exists opens at once at
@@ -428,11 +428,11 @@ class MainPickTest(LfrCodeViewTestCase):
 
 		self.assertEqual(
 			"more:5\t" + ESC + "[38;5;117mmore   " + ESC + "[0m 2 more files  " +
-			ESC + "[2menter shows 50 more" + ESC + "[0m",
+			ESC + "[2menter shows 5 more" + ESC + "[0m",
 			listed[5])
 
 	def test_a_bigger_limit_shows_more_files_and_starts_on_the_first_new_one(self):
-		values, _, args = self.pick("layout", "more:5", "55")
+		values, _, args = self.pick("layout", "more:5", "10")
 
 		self.assertEqual(
 			[
@@ -448,7 +448,7 @@ class MainPickTest(LfrCodeViewTestCase):
 
 		self.assertEqual(["file:src/util/AddLayout.java"], values)
 
-	def test_the_more_row_shows_50_more_and_a_new_query_shows_5_again(self):
+	def test_the_more_row_shows_5_more_and_a_new_query_shows_5_again(self):
 		write(os.path.join(self.repo, "a.txt"), "changed\n")
 
 		result = self.bash(
@@ -456,7 +456,7 @@ class MainPickTest(LfrCodeViewTestCase):
 			'	echo "PICK $4|$5|$6" >>picks.log\n'
 			'	case "$(grep -c . picks.log)" in\n'
 			'	1) printf "lay\\nmore:5\\n" ;;\n'
-			'	2) printf "lay\\nmore:55\\n" ;;\n'
+			'	2) printf "lay\\nmore:10\\n" ;;\n'
 			'	3) printf "other\\nlocal\\n" ;;\n'
 			'	*) return 1 ;;\n'
 			'	esac\n'
@@ -467,7 +467,7 @@ class MainPickTest(LfrCodeViewTestCase):
 		self.assertEqual(0, result.returncode, result.stderr)
 		self.assertEqual(
 			[
-				"PICK local||5", "PICK more:5|lay|55", "PICK more:55|lay|105",
+				"PICK local||5", "PICK more:5|lay|10", "PICK more:10|lay|15",
 				"PICK local|other|5"],
 			read(os.path.join(self.repo, "picks.log")).splitlines())
 
@@ -484,6 +484,10 @@ class MainPickTest(LfrCodeViewTestCase):
 
 		self.assertIn("--cycle", args)
 		self.assertIn("--disabled", args)
+		self.assertIn(
+			'--bind=enter:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept', args)
+		self.assertIn(
+			'--bind=right:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept', args)
 		self.assertIn("--no-sort", args)
 		self.assertTrue(
 			any(arg.startswith("--bind=change:first+reload(sh ") for arg in args), args)
@@ -564,6 +568,8 @@ class OptionsTest(LfrCodeViewTestCase):
 
 		self.assertIn("--query=Fo", args)
 		self.assertIn("--cycle", args)
+		self.assertIn(
+			"--bind=enter:accept-non-empty,right:accept-non-empty,left:abort", args)
 		self.assertEqual("sub/Foo.java\n", read(os.path.join(self.root, "fzf.input")))
 
 

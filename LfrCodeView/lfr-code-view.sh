@@ -55,9 +55,11 @@ _lfrCodeViewHelp() {
 
 		The search input of the picker searches the entries. From 3 characters,
 		the 5 best tracked files that match also come on top, and the entries stay
-		under them. If more files match, the more row after the files shows 50
-		more. A file whose name starts with the text comes first, then a
-		file whose name contains it, then a file whose folder contains it. Open a
+		under them. If more files match, the more row after the files shows 5
+		more. If no row matches, right and enter do nothing. The lists leave
+		the mouse to the terminal, so a drag selects text, as in a view. A file
+		whose name starts with the text comes first, then a file whose name
+		contains it, then a file whose folder contains it. Open a
 		file or an entry the same way, and back brings the list with the same
 		query, on the same row.
 
@@ -205,6 +207,22 @@ _lfrCodeViewDiff() {
 		;;
 	*) return 1 ;;
 	esac
+}
+
+# Run fzf with $@ as a list of lfrCodeView. The list leaves the mouse to the
+# terminal (--no-mouse), so a drag selects text, as in a view. In tmux the pane
+# option @lfr_code_view_list is set while the list runs: ~/.tmux.conf then
+# sends the wheel to the list as up and down. tmux cannot see fzf itself, as
+# the command of the pane is still bash.
+_lfrCodeViewFzf() {
+	local status
+
+	[ -n "${TMUX_PANE}" ] && tmux set -p -t "${TMUX_PANE}" @lfr_code_view_list 1 2>/dev/null
+	fzf --no-mouse "$@"
+	status="$?"
+	[ -n "${TMUX_PANE}" ] && tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_list 2>/dev/null
+
+	return "${status}"
 }
 
 # Echo the width of the screen, or 80 without a terminal.
@@ -463,7 +481,7 @@ _lfrCodeViewFilePick() {
 	(cd "${top}" && "$@") | awk '!seen[$0]++' >"${list}"
 
 	local -a fzfArgs=(
-		--bind='right:accept,left:abort'
+		--bind='enter:accept-non-empty,right:accept-non-empty,left:abort'
 		--border=sharp
 		--cycle
 		--exact
@@ -486,7 +504,7 @@ _lfrCodeViewFilePick() {
 		[ -n "${line}" ] && fzfArgs+=(--sync --bind="start:pos(${line})")
 	fi
 
-	selection="$(fzf "${fzfArgs[@]}" <"${list}")"
+	selection="$(_lfrCodeViewFzf "${fzfArgs[@]}" <"${list}")"
 	local status="$?"
 	rm -f "${list}"
 
@@ -638,7 +656,7 @@ _lfrCodeViewMainPick() {
 			-v off="${LFR_PICK_COLOR_OFF}" -f ${dir}/matches.awk ${dir}/files |
 			sort -t "\$(printf '\\t')" -k1,1n -k2,2n -k3,3n | cut -f4- |
 			awk -v n="\${2:-5}" -v on="${LFR_PICK_COLOR_BRANCH}" -v off="${LFR_PICK_COLOR_OFF}" \\
-				'NR <= n { print; next } END { if (NR > n) printf "more:%d\\t%smore   %s %d more files  \\033[2menter shows 50 more\\033[0m\\n", n, on, off, NR - n }'
+				'NR <= n { print; next } END { if (NR > n) printf "more:%d\\t%smore   %s %d more files  \\033[2menter shows 5 more\\033[0m\\n", n, on, off, NR - n }'
 		awk -v q="\${1}" -f ${dir}/matches.awk ${dir}/entries
 	EOF
 
@@ -647,15 +665,19 @@ _lfrCodeViewMainPick() {
 	local height=50% layout='right,60%,wrap'
 	[ "$(_lfrCodeViewWidth)" -lt 100 ] && { height=90%; layout='down,40%,wrap'; }
 
+	# Enter and right do nothing when no row matches, so the list stays. The list
+	# comes from the reload (--disabled), and there accept-non-empty still exits.
 	local -a fzfArgs=(
 		--ansi
-		--bind='right:accept,left:abort'
+		--bind='enter:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept'
+		--bind='right:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept'
+		--bind='left:abort'
 		--bind="change:first+reload(sh ${dir}/list {q})"
 		--border=sharp
 		--cycle
 		--delimiter=$'\t'
 		--disabled
-		--footer=$'type: the commits, from 3 letters also 5 files (more row: 50 more)\nup down move   right view   left quit\nin a view: b back   v edit   q quit'
+		--footer=$'type: the commits, from 3 letters also the files\nup down move   right view   left quit\nin a view: b back   v edit   q quit'
 		--height="${height}"
 		--no-sort
 		--preview="${preview}"
@@ -680,7 +702,7 @@ _lfrCodeViewMainPick() {
 
 	[ -n "${line}" ] && fzfArgs+=(--sync --bind="start:pos(${line})")
 
-	output="$(fzf "${fzfArgs[@]}" <"${dir}/start")"
+	output="$(_lfrCodeViewFzf "${fzfArgs[@]}" <"${dir}/start")"
 	status="$?"
 	rm -rf "${dir}"
 
@@ -777,7 +799,7 @@ lfrCodeView() {
 			case "\${value}" in
 			commit:*) git show --color=always --stat=1000 "\${value#commit:}" ;;
 			local) git status --short ;;
-			more:*) echo "Pick this row to show 50 more files that match." ;;
+			more:*) echo "Pick this row to show 5 more files that match." ;;
 			files) echo "Pick this row to search a file of the whole worktree."; echo "Or type a part of a file name: the files that match show in this list."; echo "The same as: lfrcv -f, or lfrcv path:line to open a file at a line." ;;
 			file:*) awk 'NR > 300 { exit } { printf "%5d  %s\n", NR, \$0 }' "${top}/\${value#file:}" ;;
 			range) git diff --color=always --stat=1000 "${base:-HEAD}...HEAD" ;;
@@ -806,9 +828,9 @@ lfrCodeView() {
 		[ -n "${value}" ] || break
 		last="${value}"
 
-		# The more row: the same list with 50 more files, on the first new file.
+		# The more row: the same list with 5 more files, on the first new file.
 		if [ "${value#more:}" != "${value}" ]; then
-			limit=$((${value#more:} + 50))
+			limit=$((${value#more:} + 5))
 			continue
 		fi
 
