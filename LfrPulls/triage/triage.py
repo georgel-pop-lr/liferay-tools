@@ -435,6 +435,20 @@ def classify(weighed):
 # Load
 
 
+def capped_weight(weight, weight_cap):
+	"""Give the weight of one pull in the load.
+
+	The lines up to weight_cap count in full. The lines above it count as their
+	square root, so a very big pull counts more than a small pull, but it does
+	not make the full load of a reviewer.
+	"""
+
+	if weight <= weight_cap:
+		return weight
+
+	return weight_cap + math.sqrt(weight - weight_cap)
+
+
 def compute_loads(
 		repo, config, window_days, open_pulls, weigher, roles, weight_cap):
 	start = NOW - datetime.timedelta(days=window_days)
@@ -554,14 +568,16 @@ def compute_loads(
 	open_numbers = {
 		pull["number"]: pull for pulls in open_assigned.values()
 		for pull in pulls}
-	# One very big pull must not make the full load of a reviewer, so each pull
-	# counts with a weight of weight_cap or less.
+	# One very big pull must not make the full load of a reviewer, so the lines
+	# above weight_cap count less (see capped_weight).
 	weights = dict(zip(
-		completed_pulls, (min(item["weight"], weight_cap) for item in parallel(
-			weigh_rest, list(completed_pulls.values())))))
+		completed_pulls, (
+			capped_weight(item["weight"], weight_cap) for item in parallel(
+				weigh_rest, list(completed_pulls.values())))))
 	weights.update(zip(
-		open_numbers, (min(item["weight"], weight_cap) for item in parallel(
-			weigh_open, list(open_numbers.values())))))
+		open_numbers, (
+			capped_weight(item["weight"], weight_cap) for item in parallel(
+				weigh_open, list(open_numbers.values())))))
 
 	def assigned_days(number):
 		events = gh_get(
@@ -1169,7 +1185,8 @@ def _plan(args, progress):
 					"story" if story_hit else "load")
 
 			pick["comment"] = build_comment(pick, config["upstream"])
-			totals[pick["reviewer"]] += min(weighed["weight"], args.weight_cap)
+			totals[pick["reviewer"]] += capped_weight(
+				weighed["weight"], args.weight_cap)
 
 			candidates = [pick["reviewer"]] + [
 				row["login"] for row in table
@@ -1635,7 +1652,8 @@ def _fit_pulls(args, progress, login, repo, open_pulls, pulls):
 			if supersede and supersede["reviewer"] in pool:
 				pick = supersede["reviewer"]
 
-			totals[pick] += min(weighed["weight"], args.weight_cap)
+			totals[pick] += capped_weight(
+				weighed["weight"], args.weight_cap)
 			mine = next(
 				(row for row in table if row["login"] == login), None)
 
@@ -1684,7 +1702,9 @@ def main():
 		metavar="PULL", help="with --apply, leave PULL out")
 	parser.add_argument("--story-weight", default=0.5, type=float)
 	parser.add_argument("--weight-cap", default=1000, type=int,
-		help="the maximum weight of one pull in the load (default 1000)")
+		help="the lines of one pull above N count as their square root in "
+			"the load (default 1000)",
+		metavar="N")
 	parser.add_argument("--window", default=7, metavar="DAYS",
 		type=lambda value: int(value.rstrip("d")))
 	args = parser.parse_args()

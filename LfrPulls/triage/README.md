@@ -127,9 +127,11 @@ wins.
   the small changes in a new pull instead of review comments. The new pull is
   created in the window, and its title or body says "Supersedes #N" (or a verb
   of `SUPERSEDE_VERBS`) for a pull of another author.
-- The weight of one pull in the load is `--weight-cap` (default 1000) or less.
-  Without the cap, one review of a very big pull made almost all the load of a
-  reviewer: #19267 had a weight of 4255.
+- The lines of one pull up to `--weight-cap` (default 1000) count in full in
+  the load. The lines above it count as their square root, so a pull of 4255
+  lines counts as 1057. Without the cap, one review of a very big pull made
+  almost all the load of a reviewer: #19267 had a weight of 4255. With a hard
+  cap, a pull of 1900 lines counted the same as a pull of 1000 lines.
 - Each open pull that is assigned to the reviewer counts with less weight each
   day. The factor is `e^(-days/3)`, and the days start at the last "assigned"
   event of the reviewer. Thus a pull that waits for many days adds almost no

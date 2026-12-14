@@ -327,6 +327,23 @@ class ClassifyTest(unittest.TestCase):
 		self.assertAlmostEqual(self.classify(3, 1)[2], 0.75)
 
 
+class CappedWeightTest(unittest.TestCase):
+
+	def test_weight_up_to_the_cap_counts_in_full(self):
+		self.assertEqual(triage.capped_weight(600, 1000), 600)
+		self.assertEqual(triage.capped_weight(1000, 1000), 1000)
+
+	def test_weight_above_the_cap_counts_as_its_square_root(self):
+		self.assertAlmostEqual(
+			triage.capped_weight(1900, 1000), 1000 + math.sqrt(900))
+		self.assertAlmostEqual(
+			triage.capped_weight(4255, 1000), 1000 + math.sqrt(3255))
+
+	def test_bigger_pull_counts_more(self):
+		self.assertGreater(
+			triage.capped_weight(2672, 1000), triage.capped_weight(1900, 1000))
+
+
 class IsNoiseTest(unittest.TestCase):
 
 	def setUp(self):
@@ -589,8 +606,12 @@ class ComputeLoadsTest(TriageTestCase):
 			updated, comments=comments, open_pulls=open_pulls,
 			weights={1: 4255, 40: 5000})
 
-		self.assertEqual(loads["alice"]["completed"], 1000)
-		self.assertEqual(loads["bob"]["open_flat"], 1000)
+		# The lines above the cap count as their square root.
+
+		self.assertAlmostEqual(
+			loads["alice"]["completed"], 1000 + math.sqrt(3255))
+		self.assertAlmostEqual(
+			loads["bob"]["open_flat"], 1000 + math.sqrt(4000))
 
 		loads = self.loads(
 			updated, comments=comments, open_pulls=open_pulls,
@@ -1055,7 +1076,7 @@ class PlanTest(TriageTestCase):
 
 		plan_data, _ = self.run_plan(weight_cap=1000)
 
-		# alice: 1000 after #1, bob: 600 after #2, so #3 goes to bob.
+		# alice: 1057 after #1, bob: 600 after #2, so #3 goes to bob.
 
 		self.assertEqual(
 			[item["reviewer"] for item in plan_data["assigned"]],
@@ -1063,11 +1084,12 @@ class PlanTest(TriageTestCase):
 
 		plan_data, _ = self.run_plan(weight_cap=500)
 
-		# alice: 500 after #1, bob: 500 after #2. The tie goes to alice.
+		# alice: 561 after #1, bob: 510 after #2, so #3 goes to bob. With a
+		# hard cap, both had 500 and #3 went to alice.
 
 		self.assertEqual(
 			[item["reviewer"] for item in plan_data["assigned"]],
-			["alice", "bob", "alice"])
+			["alice", "bob", "bob"])
 
 	def test_max_prs(self):
 		for number, created in ((1, 3), (2, 2), (3, 1)):
