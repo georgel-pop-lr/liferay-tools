@@ -35,6 +35,7 @@ entry, `fzf` auto-selects it and its diff opens without showing the list:
 
 | Entry | Shows |
 | --- | --- |
+| `files search a file` | The file search of the worktree, as `lfrcv -f`. `←` or `Esc` in it comes back to the list. The cursor starts on the row after it. |
 | `local uncommitted` | `git diff HEAD`, then each untracked file as a diff against nothing (`git diff HEAD` cannot see those) |
 | `branch vs <base>` | `git diff <base>...HEAD`: everything the branch adds |
 | `<sha> <date> <subject>` | `git show <sha>` for one commit, 50 listed at most |
@@ -49,7 +50,7 @@ Both views carry their keys on the bottom line, so there is nothing to remember:
 | Where | Toolbar | Keys |
 | --- | --- | --- |
 | the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `←` or `esc` quit |
-| a diff | on the pager's bottom line | `←` or `b` back to the list, a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` `N` next and previous match, `q` quit |
+| a diff | on the pager's bottom line | `←` or `b` back to the list, `v` edit a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit), a double-click on a word highlights it (see [Highlight a word](#highlight-a-word)), `n` `N` next and previous match, `q` quit |
 
 The arrows drive the whole thing (right goes in, left comes back out) and the
 letters still work, so use whichever you reach for. One `lfrCodeView` reads as
