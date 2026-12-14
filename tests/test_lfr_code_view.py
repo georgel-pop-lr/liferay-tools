@@ -585,6 +585,32 @@ def buttons(*keys):
 		for key in keys)
 
 
+class EditorTest(LfrCodeViewTestCase):
+
+	def editor(self, **variables):
+		env = self.env()
+		env.pop("EDITOR", None)
+		env.pop("VISUAL", None)
+		env.update(variables)
+
+		result = subprocess.run(
+			["bash", "-c", PRELUDE + "_lfrCodeViewEditor"],
+			capture_output=True, cwd=self.repo, env=env, text=True, timeout=60)
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return result.stdout.rstrip("\n")
+
+	def test_nano_gets_the_mouse(self):
+		self.assertEqual("nano -m", self.editor())
+		self.assertEqual("/usr/bin/nano -m", self.editor(EDITOR="/usr/bin/nano"))
+		self.assertEqual("nano -l -m", self.editor(EDITOR="nano -l"))
+
+	def test_another_editor_stays_as_it_is(self):
+		self.assertEqual("vim", self.editor(EDITOR="vim"))
+		self.assertEqual("code -w", self.editor(EDITOR="nano", VISUAL="code -w"))
+
+
 class PromptTest(LfrCodeViewTestCase):
 
 	def prompt(self, *keys):

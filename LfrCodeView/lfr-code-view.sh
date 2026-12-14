@@ -353,11 +353,24 @@ _lfrCodeViewDiffEdit() {
 	printf '%s\n' "${file}"
 }
 
+# Echo the editor: VISUAL, then EDITOR, then nano. nano gets -m, so a click on
+# a key of its shortcut bar runs it (~/.nanorc colors the bar as buttons).
+_lfrCodeViewEditor() {
+	local editor="${VISUAL:-${EDITOR:-nano}}" command
+
+	command="${editor%% *}"
+	[ "${command##*/}" = "nano" ] && editor="${editor} -m"
+
+	printf '%s\n' "${editor}"
+}
+
 # Page one entry's diff, with the keys on the bottom line. Returns 0 to
 # stay in the loop (b), 1 to leave (q), 3 to open a file of the entry (o).
 _lfrCodeViewPage() {
 	local value="${1}" base="${2}" keys map edit diff status
-	local editor="${VISUAL:-${EDITOR:-nano}}"
+	local editor
+
+	editor="$(_lfrCodeViewEditor)"
 
 	# The keys are on the bottom line, the percent first, as many as fit.
 	local toolbar
@@ -438,7 +451,9 @@ _lfrCodeViewNumbers() {
 # Returns 0 to go back to the list (b), 1 to leave (q).
 _lfrCodeViewFilePage() {
 	local top="${1}" path="${2}" start="${3}" end="${4}" keys numbers header rows view render status
-	local editor="${VISUAL:-${EDITOR:-nano}}"
+	local editor
+
+	editor="$(_lfrCodeViewEditor)"
 	local toolbar
 	local -a jump=()
 
