@@ -74,9 +74,11 @@ view> Playwright
   last row, and `↓` on the last row goes to the first (`fzf --cycle`).
 - If no row matches, `→` and `enter` do nothing, and the list stays open.
 - In the lists a click selects a row and the wheel moves the cursor (the mouse
-  of `fzf`). In tmux a drag selects text and copies it, as in a view: while a
-  list runs, lfrCodeView sets the pane option `@lfr_code_view_list`, and
-  `~/.tmux.conf` then takes the drag from `fzf`.
+  of `fzf`). In tmux a drag selects text and copies it, as in a view, and a
+  double-click copies a word (it does not open the row, and it does not
+  highlight, as only a view can search). While a list runs, lfrCodeView sets
+  the pane option `@lfr_code_view_list`, and `~/.tmux.conf` then takes the drag
+  and the double-click from `fzf`.
 
 ## The loop and its toolbar
 

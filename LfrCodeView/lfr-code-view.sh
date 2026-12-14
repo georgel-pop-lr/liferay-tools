@@ -212,13 +212,15 @@ _lfrCodeViewDiff() {
 # Run fzf with $@ as a list of lfrCodeView. fzf keeps the mouse, so a click
 # selects a row and the wheel scrolls. In tmux the pane option
 # @lfr_code_view_list is set while the list runs: ~/.tmux.conf then takes the
-# drag from fzf, so a drag selects text, as in a view. tmux cannot see fzf
+# drag and the double-click from fzf, so a drag selects text and a double-click
+# copies a word, as in a view. fzf ignores its own double-click, which would
+# open the row. tmux cannot see fzf
 # itself, as the command of the pane is still bash.
 _lfrCodeViewFzf() {
 	local status
 
 	[ -n "${TMUX_PANE}" ] && tmux set -p -t "${TMUX_PANE}" @lfr_code_view_list 1 2>/dev/null
-	fzf "$@"
+	fzf --bind=double-click:ignore "$@"
 	status="$?"
 	[ -n "${TMUX_PANE}" ] && tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_list 2>/dev/null
 
