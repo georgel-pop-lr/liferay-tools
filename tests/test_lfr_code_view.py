@@ -70,6 +70,7 @@ esac
 # The stub fzf logs its arguments, one in each line, and its input, then
 # exits as Esc does.
 FZF_STUB = """#!/bin/bash
+[ -n "${FAKE_EVENTS}" ] && echo fzf >>"${FAKE_EVENTS}"
 printf '%s\\n' "$@" >"${FAKE_FZF_ARGS}"
 cat >"${FAKE_FZF_INPUT}"
 exit 130
@@ -82,6 +83,7 @@ if [ "${1}" = "--version" ]; then
 	echo "less 668 (stub)"
 	exit 0
 fi
+[ -n "${FAKE_EVENTS}" ] && echo less >>"${FAKE_EVENTS}"
 {
 	printf 'ARG %s\\n' "$@"
 	printf 'LESSKEYIN %s\\n' "${LESSKEYIN}"
@@ -95,6 +97,12 @@ fi
 	[ -f "${last}" ] && cp "${last}" "${FAKE_LESS_LOG}.file"
 } >"${FAKE_LESS_LOG}"
 exit "${FAKE_LESS_EXIT:-0}"
+"""
+
+# The stub tmux logs its arguments in the same log as the stub less and fzf, so
+# a test sees the order.
+TMUX_STUB = """#!/bin/sh
+echo "tmux $*" >>"${FAKE_EVENTS}"
 """
 
 EDITOR_STUB = """#!/bin/sh
@@ -133,7 +141,8 @@ class LfrCodeViewTestCase(unittest.TestCase):
 			os.makedirs(path)
 
 		for name, text in (
-				("fzf", FZF_STUB), ("fakeeditor", EDITOR_STUB), ("less", LESS_STUB)):
+				("fzf", FZF_STUB), ("fakeeditor", EDITOR_STUB), ("less", LESS_STUB),
+				("tmux", TMUX_STUB)):
 			path = os.path.join(self.stubs, name)
 
 			write(path, text)
@@ -741,6 +750,59 @@ class PageTest(LfrCodeViewTestCase):
 				"n|N next") + "\n",
 			log)
 		self.assertIn("commit " + self.sha, diff[0])
+
+	def events(self, script, tmux_pane="%9"):
+		# The pane option of tmux is set while less or fzf runs, and only in tmux.
+		events = os.path.join(self.root, "events")
+		extra = {"FAKE_EVENTS": events, "FAKE_LESS_EXIT": "98", "SHA": self.sha}
+
+		if tmux_pane:
+			extra["TMUX_PANE"] = tmux_pane
+
+		self.assertEqual(0, self.bash(script, extra).returncode)
+
+		return read(events).splitlines()
+
+	def test_the_view_option_is_set_while_less_shows_a_diff(self):
+		self.assertEqual(
+			["tmux set -p -t %9 @lfr_code_view_view 1", "less",
+			 "tmux set -p -u -t %9 @lfr_code_view_view"],
+			self.events('_lfrCodeViewPage "commit:${SHA}" ""'))
+
+	def test_the_view_option_is_set_while_less_shows_a_file(self):
+		self.assertEqual(
+			["tmux set -p -t %9 @lfr_code_view_view 1", "less",
+			 "tmux set -p -u -t %9 @lfr_code_view_view"],
+			self.events('_lfrCodeViewFilePage "${PWD}" a.txt 2 3'))
+
+	def test_the_list_option_is_set_while_fzf_runs(self):
+		self.assertEqual(
+			["tmux set -p -t %9 @lfr_code_view_list 1", "fzf",
+			 "tmux set -p -u -t %9 @lfr_code_view_list"],
+			self.events('_lfrCodeViewFzf </dev/null; true'))
+
+	def test_outside_tmux_no_option_is_set(self):
+		self.assertEqual(["less"], self.events('_lfrCodeViewPage "commit:${SHA}" ""', None))
+
+	def test_v_opens_the_first_line_when_less_does_not_know_the_line(self):
+		# In a file shorter than the jump line (-j.25), %lj is "?". The view has
+		# 1 row of path on top, so line 6 of less is line 5 of the file.
+		self.bash('_lfrCodeViewFilePage "${PWD}" a.txt 2 3', {"FAKE_LESS_EXIT": "98"})
+
+		keys = read(os.path.join(self.tmp, "lfr-code-view.tester.file.lesskey"))
+		command = keys.split("\\#^P", 1)[1].split("\\r", 1)[0]
+
+		for jump, line in (("?", "+1"), ("6", "+5"), ("1", "+1")):
+			env = self.env()
+			env.update({
+				"LFR_CODE_VIEW_EDITOR": os.path.join(self.stubs, "fakeeditor"),
+				"LFR_CODE_VIEW_PATH": "a.txt", "LFR_CODE_VIEW_RENDER": os.devnull})
+
+			subprocess.run(
+				["sh", "-c", command.replace("%lj", jump)], check=True, cwd=self.repo,
+				env=env, timeout=60)
+
+			self.assertEqual(line + " a.txt\n", read(os.path.join(self.root, "editor.log")), jump)
 
 	def test_file_page(self):
 		result = self.bash(
