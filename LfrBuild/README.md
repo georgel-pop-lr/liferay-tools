@@ -9,7 +9,7 @@ Build helpers for Liferay repos. Loaded as shell functions via the root
 | --- | --- | --- |
 | `lfrAntAll [--force] [--no-clear] [--no-precheck] [ant args]` | `lfraa` | Run `ant all` in the current repo, with guards against a running server, a shared target bundle, a concurrent build, and a compile error in a changed module. |
 | `lfrAntAllPrecheck [-n]` | | Build only the modules the branch changes, the same check that `lfrAntAll` runs first. `-n` prints the Gradle tasks. |
-| `lfrDeployHead [install [repo...]]` | | Show the build commit of this bundle and each deploy after it. `install` puts the deploy hooks in. |
+| `lfrDeployHead [check [module...] \| install [repo...]]` | | Show the build commit of this bundle and each deploy after it. `check` says if the bundle holds the code of HEAD for each module. `install` puts the deploy hooks in. |
 | `lfrUndeploy [-n] <module\|jar>...` | | Put the jar of the build back for each deployed module or jar. |
 
 `lfrAntAll` guards a full build four ways:
@@ -110,6 +110,22 @@ back with its old time, or deletes the jar if the build had none, and removes
 its lines from the log. For a deploy from before the hooks, it takes the jar
 from the bundle in `copied_from=`, but only if that bundle still holds the same
 build. A running bundle picks up a module jar. A core jar needs a restart.
+
+`lfrDeployHead check [module...]` gives one state for each module. With no
+module, it takes each module that the tree changes since the build, except
+tests. It returns 0 only if each module is `current`:
+
+| State | Meaning |
+|---|---|
+| `current` | The last deploy was clean, no jar of it changed after it, and HEAD has the same content in the module. A rebase that keeps the content keeps the state. |
+| `stale` | A commit after the deploy changes the module. |
+| `local` | The module has local changes. Compare the file times. |
+| `dirty` | The last deploy had local changes. Compare the file times. |
+| `later` | The jar changed after the deploy, with no log line. |
+| `none` | No deploy recorded, or the deploy was before the hooks. |
+
+The stack check of `lfrWorktreeCopyBundle` uses the same state: a `current`
+module of the branch below needs no time check.
 
 `lfrAntAll` and the bundle copy of `lfrWorktree` and `lfrWorktreeCopyBundle`
 install the hooks and start the log again. To install them in a repo now, run

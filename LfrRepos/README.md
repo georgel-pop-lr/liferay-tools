@@ -292,7 +292,9 @@ command copies it only if all of these are true:
 - Each jar or war newer than the stamp is of a module that the branch below
   changes. The test jars in `osgi/test`, and their copies in `osgi/modules`
   from a start with `-t`, do not count.
-- Each module that the branch below changes has a jar newer than each file
+- Each module that the branch below changes is `current` in the deploy log
+  (`lfrDeployHead check`): a clean deploy with the same content as the head.
+  If the log has no such line, the module has a jar newer than each file
   that it changes. A file that a rebase, reset, or checkout wrote again with the
   same content does not count. The check uses file times, because a rebase
   gives each commit a new time. A change that was committed with no deploy and

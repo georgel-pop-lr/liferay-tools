@@ -73,7 +73,8 @@ lfrTools() {
 		  lfrAntAllNeeded    say whether this repo needs `ant all`, and what to do
 		  lfrAntAllPrecheck  build only the modules the branch changes
 		  lfrDeployHead      show the build commit and each deploy after it
-		                     (install: put the Gradle and Ant deploy hooks in)
+		                     (check: does the bundle hold HEAD for each module;
+		                     install: put the Gradle and Ant deploy hooks in)
 		  lfrUndeploy        put the jar of the build back for a deployed module
 		  lfrCache      share one Gradle build cache across repos/worktrees
 

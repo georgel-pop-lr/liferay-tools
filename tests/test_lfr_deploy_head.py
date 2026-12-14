@@ -293,6 +293,108 @@ class TestDeployHeadAndReset(LfrDeployHeadTestCase):
 			read(os.path.join(LFRTOOLS, "LfrBuild/lfr-ant.sh")))
 
 
+class TestCheck(LfrDeployHeadTestCase):
+	"""lfrDeployHead check: the state of each module from the deploy log."""
+
+	MODULE = "modules/apps/foo/foo-impl"
+
+	def deploy(self, state="clean", commit=None, when=None):
+		stamp = time.strftime(
+			"%Y-%m-%dT%H:%M:%S", time.localtime(when or time.time()))
+
+		write(
+			os.path.join(self.bundle, ".lfr-deploy-head"),
+			f"{commit or self.git('rev-parse', 'HEAD')} {state} {stamp} {self.MODULE} "
+			"osgi/portal/com.foo.impl.jar\n")
+
+	def change(self, path, text):
+		write(os.path.join(self.repo, self.MODULE, path), text)
+		self.git("add", "-A")
+		self.git("commit", "-q", "-m", "Change " + path)
+
+	def check(self, *modules):
+		return self.sh("lfrDeployHead check " + " ".join(modules or [self.MODULE]))
+
+	def state(self, result):
+		return result.stdout.split()[0]
+
+	def test_current_after_a_clean_deploy_of_head(self):
+		self.deploy()
+
+		result = self.check()
+
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual("current", self.state(result))
+
+	def test_current_after_a_new_commit_with_the_same_content(self):
+		self.deploy()
+		self.git("commit", "-q", "--amend", "-m", "Same content")
+
+		self.assertEqual("current", self.state(self.check()))
+
+	def test_current_after_a_change_of_a_test_file(self):
+		self.deploy()
+		self.change("src/test/java/ATest.java", "t\n")
+
+		self.assertEqual("current", self.state(self.check()))
+
+	def test_stale_after_a_commit_that_changes_the_module(self):
+		self.deploy()
+		self.change("src/A.java", "b\n")
+
+		result = self.check()
+
+		self.assertEqual(result.returncode, 1)
+		self.assertEqual("stale", self.state(result))
+		self.assertIn("changed since: modules/apps/foo/foo-impl/src/A.java", result.stdout)
+
+	def test_local_with_a_local_change(self):
+		self.deploy()
+		write(os.path.join(self.repo, self.MODULE, "src/A.java"), "local\n")
+
+		self.assertEqual("local", self.state(self.check()))
+
+	def test_dirty_after_a_deploy_with_local_changes(self):
+		self.deploy("dirty")
+
+		self.assertEqual("dirty", self.state(self.check()))
+
+	def test_later_when_the_jar_changed_after_the_deploy(self):
+		self.deploy(when=time.time() - 600)
+		age(self.jar("com.foo.impl.jar"), 0)
+
+		self.assertEqual("later", self.state(self.check()))
+
+	def test_none_with_no_deploy(self):
+		result = self.check()
+
+		self.assertEqual(result.returncode, 1)
+		self.assertEqual("none", self.state(result))
+
+	def test_lists_the_changed_modules_by_default(self):
+		module = os.path.join(self.repo, self.MODULE)
+
+		write(os.path.join(module, "bnd.bnd"), "Bundle-SymbolicName: com.foo.impl\n")
+		write(os.path.join(module, "build.gradle"))
+		write(os.path.join(module, ".lfrbuild-portal"))
+		self.git("add", "-A")
+		self.git("commit", "-q", "-m", "Module")
+		self.deploy()
+
+		result = self.sh(
+			'. "${LFRTOOLS}/LfrRepos/lfr-worktree.sh" || exit 98\nlfrDeployHead check')
+
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(f"current  {self.MODULE}  deployed at", result.stdout[:len(self.MODULE) + 22])
+
+	def test_says_when_no_module_changed(self):
+		result = self.sh(
+			'. "${LFRTOOLS}/LfrRepos/lfr-worktree.sh" || exit 98\nlfrDeployHead check')
+
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertIn("No module changed since the build", result.stdout)
+
+
 class TestAntHook(LfrDeployHeadTestCase):
 
 	BUILD_XML = """<project name="portal-kernel" default="deploy">

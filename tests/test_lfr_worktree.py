@@ -29,6 +29,7 @@ The tests prove that:
 Run: python3 /media/georgelpop/Data/liferay/repos/lfrTools/tests/test_lfr_worktree.py
 """
 
+import datetime
 import os
 import pty
 import shutil
@@ -127,6 +128,7 @@ T="${LFR_TEST_ROOT}"
 . "${LFRTOOLS}/LfrCommon/lfr-repo-list.sh" || exit 98
 . "${LFRTOOLS}/LfrCommon/lfr-bundle-list.sh" || exit 98
 . "${LFRTOOLS}/LfrBuild/lfr-ant.sh" || exit 98
+. "${LFRTOOLS}/LfrBuild/lfr-deploy-head.sh" || exit 98
 . "${LFRTOOLS}/LfrRepos/lfr-worktree.sh" || exit 98
 LFR_REPO_ROOTS=("${T}/repos")
 LFR_WORKTREE_ROOT="${T}/worktrees"
@@ -1393,6 +1395,36 @@ class StackSourceTest(LfrWorktreeTestCase):
 		result = self.check()
 
 		self.assertEqual(0, result.returncode, result.stderr)
+
+	def deploy_log(self, commit, state, when):
+		stamp = datetime.datetime.fromtimestamp(when).strftime("%Y-%m-%dT%H:%M:%S")
+
+		write(
+			os.path.join(self.bundle, ".lfr-deploy-head"),
+			"%s %s %s %s osgi/modules/com.liferay.foo.service.jar\n" % (
+				commit, state, stamp, self.MODULE))
+
+	def test_accepts_a_clean_deploy_of_the_same_content_from_the_deploy_log(self):
+		self.deploy_log(self.head_below(), "clean", self.t0 + 200)
+
+		# A new commit with the same content, and a file time after the jar time: the
+		# time check alone refuses it, because no rebase is in the reflog.
+		self.git_at(self.t0 + 300, self.below, "commit", "-q", "--amend", "-m", "Same content")
+		self.git(self.clone, "rebase", "-q", "below", "top")
+		self.age(self.foo(), self.t0 + 400)
+
+		result = self.check()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+	def test_uses_the_time_check_after_a_dirty_deploy(self):
+		self.deploy_log(self.head_below(), "dirty", self.t0 + 200)
+		self.age(self.foo(), self.t0 + 400)
+
+		result = self.check()
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("not deployed after the change of Foo.java", result.stderr)
 
 	def test_refuses_a_jar_of_another_module(self):
 		other = os.path.join(self.bundle, "osgi", "modules", "com.liferay.other.jar")

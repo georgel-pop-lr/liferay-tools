@@ -90,13 +90,129 @@ _lfrDeployHeadReset() {
 	rm -rf "${bundle:?}/${_LFR_DEPLOY_LOG}" "${bundle:?}/${_LFR_DEPLOY_ORIG}"
 }
 
-# lfrDeployHead [install [repo...]] - show the build commit and the deploys of the
-# bundle of this repo, or install the hooks.
+# The files that no deployed jar holds: the tests of a module and of the portal core.
+_LFR_DEPLOY_TEST_FILES='/src/test[^/]*/|^[^/]+/test/'
+
+# Echo "<state> <detail>" for the module $3 of the checkout $2 in the bundle $1, from
+# the last deploy of the module in the deploy log, against the commit $4 (default
+# HEAD). Local changes of the checkout do not count. Return 0 only for "current": the
+# deploy was clean, no jar of it changed after it, and no file of the module that a
+# jar holds differs between the commit of the deploy and $4. A content compare, so a
+# rebase that keeps the content keeps the state.
+_lfrDeployHeadState() {
+	local bundle="${1}" root="${2}" module="${3}" commit="${4:-HEAD}"
+	local log="${bundle}/${_LFR_DEPLOY_LOG}"
+	local at="" changed epoch path state time
+
+	[ -f "${log}" ] &&
+		read -r at state time < <(awk -v m="${module}" '$4 == m { a = $1; s = $2; t = $3 } END { if (a != "") print a, s, t }' "${log}")
+
+	if [ -z "${at}" ]; then
+		echo "none no deploy recorded"
+
+		return 1
+	fi
+
+	if [ "${state}" != clean ]; then
+		echo "dirty deployed at ${at:0:13} with local changes; use the time check"
+
+		return 1
+	fi
+
+	epoch="$(date -d "${time}" +%s 2>/dev/null)" || {
+		echo "unknown the deploy time ${time} is not valid"
+
+		return 1
+	}
+
+	while IFS= read -r path; do
+		if [ ! -f "${bundle}/${path}" ] || [ "$(stat -c %Y "${bundle}/${path}")" -gt "$((epoch + 1))" ]; then
+			echo "later ${path##*/} changed after the deploy at ${at:0:13}, with no log line"
+
+			return 1
+		fi
+	done < <(awk -v m="${module}" -v t="${time}" '$4 == m && $3 == t { print $5 }' "${log}")
+
+	if ! changed="$(git -C "${root}" diff --name-only "${at}" "${commit}" -- "${module}" 2>/dev/null)"; then
+		echo "unknown the commit ${at:0:13} of the deploy is not in this repo"
+
+		return 1
+	fi
+
+	changed="$(printf '%s\n' "${changed}" | command grep -vE "${_LFR_DEPLOY_TEST_FILES}" | command grep -v '^$' | head -1)"
+
+	if [ -n "${changed}" ]; then
+		echo "stale deployed at ${at:0:13}, changed since: ${changed}"
+
+		return 1
+	fi
+
+	echo "current deployed at ${at:0:13}"
+}
+
+# Print the state of each module (default: each module that the tree changes since
+# the build commit, except tests) in the bundle $1 of the checkout $2, and return 0
+# only when each one is current.
+_lfrDeployHeadCheck() {
+	local bundle="${1}" root="${2}"
+	shift 2
+
+	local build file local_change m rc=0 result
+	local -a modules=("$@")
+	declare -A seen=()
+
+	build="$(sed -n 's/^commit=//p' "${bundle}/.lfr-build-head" | head -1)"
+
+	if [ "${#modules[@]}" = 0 ]; then
+		if ! declare -F _lfrWorktreeFileModule >/dev/null; then
+			echo "lfrDeployHead: load lfrTools.sh, or name the modules" >&2
+
+			return 1
+		fi
+
+		while IFS= read -r file; do
+			m="$(_lfrWorktreeFileModule "${root}" "${file}")" || continue
+			[ -n "${seen[${m}]-}" ] && continue
+			seen[${m}]=1
+			modules+=("${m}")
+		done < <(cd "${root}" && { git diff --name-only "${build}"; git ls-files --others --exclude-standard; } |
+			sort -u | command grep -vE "${_LFR_DEPLOY_TEST_FILES}")
+
+		if [ "${#modules[@]}" = 0 ]; then
+			echo "No module changed since the build ${build:0:13}."
+
+			return 0
+		fi
+	fi
+
+	for m in "${modules[@]}"; do
+		m="${m%/}"
+		local_change="$(git -C "${root}" status --porcelain -- "${m}" | cut -c4- | command grep -vE "${_LFR_DEPLOY_TEST_FILES}" | head -1)"
+
+		if [ -n "${local_change}" ]; then
+			result="local has local changes (${local_change##*/}); use the time check"
+		else
+			result="$(_lfrDeployHeadState "${bundle}" "${root}" "${m}")"
+		fi
+
+		[ "${result%% *}" = current ] || rc=1
+		printf '%-8s %s  %s\n' "${result%% *}" "${m}" "${result#* }"
+	done
+
+	return "${rc}"
+}
+
+# lfrDeployHead [install [repo...] | check [module...]] - show the build commit and the
+# deploys of the bundle of this repo, check the modules, or install the hooks.
 lfrDeployHead() {
 	case "${1-}" in
 	-h | --help)
 		cat <<-'EOF'
 			Usage: lfrDeployHead            show the build and the deploys of this bundle
+			       lfrDeployHead check [module...]
+			                                show if the bundle holds the code of HEAD for
+			                                each module (default: each module that the
+			                                tree changes since the build, except tests)
 			       lfrDeployHead install [repo...]
 			                                install the Gradle hook in each repo (default:
 			                                this repo) and the Ant hook in the home folder
@@ -104,6 +220,15 @@ lfrDeployHead() {
 			Each deploy into a bundle with a build stamp (.lfr-build-head) adds a line to
 			<bundle>/.lfr-deploy-head: <HEAD> <clean|dirty> <time> <module> <jar>.
 			lfrUndeploy puts the jar of the build back.
+
+			check prints one state for each module, and returns 0 only if each one is
+			current:
+			  current  the last deploy was clean, and HEAD has the same content
+			  stale    a commit after the deploy changes the module
+			  local    the module has local changes: compare the file times
+			  dirty    the last deploy had local changes: compare the file times
+			  later    the jar changed after the deploy, with no log line
+			  none     no deploy recorded (or it was before the hooks)
 		EOF
 
 		return 0
@@ -137,6 +262,13 @@ lfrDeployHead() {
 		echo "lfrDeployHead: ${bundle} has no build stamp" >&2
 
 		return 1
+	fi
+
+	if [ "${1-}" = check ]; then
+		shift
+		_lfrDeployHeadCheck "${bundle}" "$(git rev-parse --show-toplevel)" "$@"
+
+		return
 	fi
 
 	echo "Bundle : ${bundle}"

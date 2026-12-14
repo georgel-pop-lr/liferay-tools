@@ -1008,10 +1008,11 @@ _lfrWorktreeRewrittenAfter() {
 # - each jar or war newer than the stamp belongs to a module that the branch below
 #   changes. The test jars in osgi/test, and their copies in osgi/modules that a start
 #   with -t makes, do not count,
-# - each module that the branch below changes has a jar newer than each file that it
-#   changes, except a file that git wrote again with the same content
-#   (_lfrWorktreeRewrittenAfter). File times, not commit times: a rebase gives each
-#   commit a new time.
+# - each module that the branch below changes has a clean deploy in the deploy log with
+#   the same content as the head (_lfrDeployHeadState). If the log has no such line,
+#   the module has a jar newer than each file that it changes, except a file that git
+#   wrote again with the same content (_lfrWorktreeRewrittenAfter). File times, not
+#   commit times: a rebase gives each commit a new time.
 # Return 2, with no message, when the branch has no branch below. Return 1 and print each
 # failed check when the bundle does not fit. Return 3, and print the worktree and the
 # head, when the only failed check is that the bundle holds local changes: the caller
@@ -1176,6 +1177,10 @@ _lfrWorktreeStackSource() {
 	fi
 
 	for m in "${modules[@]}"; do
+		# The deploy log is exact: a clean deploy of the same content as the head.
+		declare -F _lfrDeployHeadState >/dev/null &&
+			_lfrDeployHeadState "${bundle}" "${wt}" "${m}" "${head}" >/dev/null && continue
+
 		newest="$(_lfrWorktreeStackNewest "${wt}" "${m}")"
 
 		if [ -z "${newest}" ]; then
