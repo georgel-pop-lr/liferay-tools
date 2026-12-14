@@ -74,6 +74,11 @@ FZF_STUB = """#!/bin/bash
 [ -n "${FAKE_EVENTS}" ] && echo fzf >>"${FAKE_EVENTS}"
 printf '%s\\n' "$@" >"${FAKE_FZF_ARGS}"
 cat >"${FAKE_FZF_INPUT}"
+if [ -n "${FAKE_FZF_PICK}" ] && [ ! -e "${FAKE_FZF_INPUT}.picked" ]; then
+	touch "${FAKE_FZF_INPUT}.picked"
+	printf '%s\n' "${FAKE_FZF_PICK}"
+	exit 0
+fi
 exit 130
 """
 
@@ -589,6 +594,87 @@ class EntryFilesTest(LfrCodeViewTestCase):
 		write(os.path.join(self.repo, "new.txt"), "new\n")
 
 		self.assertEqual(["a.txt", "new.txt"], self.files("local"))
+
+
+class FirstHunkTest(LfrCodeViewTestCase):
+
+	def setUp(self):
+		super().setUp()
+
+		self.commit({"a.txt": self.lines(20)}, "Base")
+		self.git("branch", "base")
+
+	def hunk(self, value, path="a.txt"):
+		result = self.bash(
+			'_lfrCodeViewFirstHunk "${VALUE}" base "${FILE}"', {"VALUE": value, "FILE": path})
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return result.stdout
+
+	def test_commit(self):
+		sha = self.commit(
+			{"a.txt": self.lines(20).replace("line 7\n", "seven\nmore\n").replace(
+				"line 15\n", "fifteen\n")},
+			"A")
+
+		self.assertEqual("7\t8\n", self.hunk("commit:" + sha))
+
+	def test_range(self):
+		self.commit({"a.txt": self.lines(20).replace("line 12\n", "twelve\n")}, "A")
+
+		self.assertEqual("12\t12\n", self.hunk("range"))
+
+	def test_local(self):
+		write(os.path.join(self.repo, "a.txt"), self.lines(20).replace("line 3\n", "three\n"))
+
+		self.assertEqual("3\t3\n", self.hunk("local"))
+
+	def test_a_removed_part_gives_the_line_before_it(self):
+		write(os.path.join(self.repo, "a.txt"), self.lines(20).replace("line 9\n", ""))
+
+		self.assertEqual("8\t8\n", self.hunk("local"))
+
+	def test_a_removed_first_line_gives_line_1(self):
+		write(os.path.join(self.repo, "a.txt"), self.lines(20).replace("line 1\n", "", 1))
+
+		self.assertEqual("1\t1\n", self.hunk("local"))
+
+	def test_a_new_file_gives_nothing(self):
+		sha = self.commit({"b.txt": self.lines(5)}, "B")
+
+		self.assertEqual("", self.hunk("commit:" + sha, "b.txt"))
+
+		write(os.path.join(self.repo, "c.txt"), "new\n")
+
+		self.assertEqual("", self.hunk("local", "c.txt"))
+
+	def test_lines_added_on_top_of_a_file(self):
+		write(os.path.join(self.repo, "a.txt"), "top\n" + self.lines(20))
+
+		self.assertEqual("1\t1\n", self.hunk("local"))
+
+	def test_o_opens_the_picked_file_on_its_first_changed_lines(self):
+		os.makedirs(os.path.join(self.repo, "sub"))
+		write(os.path.join(self.repo, "a.txt"), self.lines(20).replace("line 10\n", "ten\n"))
+
+		# From a folder under the top: the path of the picker is from the top.
+		result = subprocess.run(
+			["bash", "-c", PRELUDE + '_lfrCodeViewFiles "" 0 local ""'],
+			capture_output=True, cwd=os.path.join(self.repo, "sub"),
+			env=dict(self.env(), FAKE_FZF_PICK="a.txt", FAKE_LESS_EXIT="98"), text=True,
+			timeout=60)
+
+		self.assertEqual(2, result.returncode, result.stderr)
+
+		log = read(os.path.join(self.root, "less.log"))
+
+		# The path takes 1 row on top, so line 10 is line 11 of less.
+		self.assertIn("ARG +11g", log)
+
+		view = [strip(line) for line in read(os.path.join(self.root, "less.log.file")).splitlines()]
+
+		self.assertEqual("    10>~ten", view[10])
 
 
 class OptionsTest(LfrCodeViewTestCase):

@@ -82,7 +82,8 @@ _lfrCodeViewHelp() {
 		                the next file). It is the copy in the worktree, so
 		                for an old commit the line can be moved.
 		                o open a file of this diff (a picker over its files,
-		                in the worktree as they are now)
+		                in the worktree as they are now). The file opens on
+		                its first changed lines of the diff, marked.
 
 		So it loops through as many diffs as you want until you close it. Going back
 		works inside the diff itself (left and b are rebound in the pager), no need
@@ -612,11 +613,38 @@ _lfrCodeViewEntryFiles() {
 	done
 }
 
+# Echo "start<TAB>end" of the first changed lines of the file $3 in one entry of
+# the list: $1 is the entry value, $2 the base ref. The lines are the new side
+# of the first hunk. A removed part gives the line before it. A new file gives
+# nothing, as it starts at line 1, and its marks would cover the whole file.
+# Run from the top.
+_lfrCodeViewFirstHunk() {
+	local value="${1}" base="${2}" path="${3}"
+	local -a options=(--no-color --no-ext-diff -U0)
+
+	{
+		case "${value}" in
+		commit:*) git show "${options[@]}" --format= "${value#commit:}" -- "${path}" ;;
+		range) git diff "${options[@]}" "${base}...HEAD" -- "${path}" ;;
+		local) git diff "${options[@]}" HEAD -- "${path}" ;;
+		esac
+	} 2>/dev/null | awk '
+		function count(part) { return part ~ /,/ ? substr(part, index(part, ",") + 1) + 0 : 1 }
+		/^--- \/dev\/null/ { exit }
+		/^@@ / {
+			new = count($3); c = substr($3, 2) + 0
+			if (new == 0) { if (c < 1) c = 1; printf "%d\t%d\n", c, c }
+			else printf "%d\t%d\n", c, c + new - 1
+			exit
+		}'
+}
+
 # Pick a file of the whole worktree and page it, in a loop like the diffs. $1 is
 # "path[:start[:end]]": an existing path opens at once, another text is the first
 # query of the picker. The lines apply only to the first file, so the files
 # picked after it open at the top. $3 and $4, an entry of the list and the base
-# ref, limit the picker to the files of that entry. Returns 2 when the picker is left (Esc or
+# ref, limit the picker to the files of that entry, and each file opens on its
+# first changed lines in that entry. Returns 2 when the picker is left (Esc or
 # left), so the list of lfrCodeView can come back, and 0 on q in a file. The
 # picker lists the tracked files, and with
 # $2 = 1 the untracked ones too: in liferay-portal that scan takes 3 seconds,
@@ -652,6 +680,10 @@ _lfrCodeViewFiles() {
 
 			[ -n "${last}" ] && { start=""; end=""; }
 			path="${value}"
+
+			# The files of an entry (o in a diff) open on their first changed lines.
+			[ -n "${3:-}" ] && IFS=$'\t' read -r start end < <(
+				cd "${top}" && _lfrCodeViewFirstHunk "${3}" "${4:-}" "${path}")
 		fi
 
 		# After the first file, a single match must not open at once again, or back
