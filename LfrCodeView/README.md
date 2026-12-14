@@ -164,7 +164,7 @@ bottom line:
 | Key | Effect |
 | --- | --- |
 | `←`, `esc`, or `b` | Back to the list, on the same file. |
-| `v` | Edit the file at the current line, in `VISUAL`, then `EDITOR`, then `nano`. less reloads the file after the edit, and keeps the place. |
+| `v` | Edit the file at the current line, in `VISUAL`, then `EDITOR`, then `nano`. nano starts with `-L`, so a save does not add a final newline that the file does not have. less reloads the file after the edit, and keeps the place. |
 | `/` | Search. |
 | `q` | Quit. |
 

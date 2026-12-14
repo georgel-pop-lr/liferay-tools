@@ -604,9 +604,10 @@ class EditorTest(LfrCodeViewTestCase):
 		return result.stdout.rstrip("\n")
 
 	def test_nano_gets_the_mouse(self):
-		self.assertEqual("nano -m", self.editor())
-		self.assertEqual("/usr/bin/nano -m", self.editor(EDITOR="/usr/bin/nano"))
-		self.assertEqual("nano -l -m", self.editor(EDITOR="nano -l"))
+		self.assertEqual("nano -m -L", self.editor())
+		self.assertEqual(
+			"/usr/bin/nano -m -L", self.editor(EDITOR="/usr/bin/nano"))
+		self.assertEqual("nano -l -m -L", self.editor(EDITOR="nano -l"))
 
 	def test_another_editor_stays_as_it_is(self):
 		self.assertEqual("vim", self.editor(EDITOR="vim"))

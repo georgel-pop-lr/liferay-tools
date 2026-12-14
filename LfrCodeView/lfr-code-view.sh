@@ -39,10 +39,11 @@ _lfrCodeViewHelp() {
 
 		In a file:  left, esc, or b back to the list    v edit at the current line
 		            / search    q quit
-		The editor is VISUAL, then EDITOR, then nano. less reloads the file after
-		the edit. In tmux, a double-click on a word in less searches that word,
-		so less highlights each occurrence: n and N go to the next and the
-		previous one, and Esc u clears the highlight.
+		The editor is VISUAL, then EDITOR, then nano (with -L: no added final
+		newline). less reloads the file after the edit. In tmux, a double-click
+		on a word in less searches that word, so less highlights each
+		occurrence: n and N go to the next and the previous one, and Esc u
+		clears the highlight.
 
 		The picker lists, leaving out what does not apply, and previews the
 		highlighted entry (a diffstat; local previews git status --short; a file
@@ -361,12 +362,13 @@ _lfrCodeViewDiffEdit() {
 }
 
 # Echo the editor: VISUAL, then EDITOR, then nano. nano gets -m, so a click on
-# a key of its shortcut bar runs it (~/.nanorc colors the bar as buttons).
+# a key of its shortcut bar runs it (~/.nanorc colors the bar as buttons), and
+# -L, so a save does not add a final newline that the source file does not have.
 _lfrCodeViewEditor() {
 	local editor="${VISUAL:-${EDITOR:-nano}}" command
 
 	command="${editor%% *}"
-	[ "${command##*/}" = "nano" ] && editor="${editor} -m"
+	[ "${command##*/}" = "nano" ] && editor="${editor} -m -L"
 
 	printf '%s\n' "${editor}"
 }
