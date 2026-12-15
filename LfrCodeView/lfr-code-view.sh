@@ -174,10 +174,11 @@ _lfrCodeViewKeys() {
 	# same key on a terminal that did not switch, so bind both. Rebinding it costs
 	# only left horizontal scrolling, which diffs (wrapped by default) do not use,
 	# and ESC-( still does that. p goes to the previous match, as N does: it is
-	# easier to type. p was "go to a percent", and % still does that. Rewritten
-	# every time, so an older file from a previous version cannot linger.
+	# easier to type. p was "go to a percent": P and % do that now. P was "go to
+	# a byte offset". Rewritten every time, so an older file from a previous
+	# version cannot linger.
 	file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.${name}"
-	printf '#command\nb quit b\n\\kl quit b\n\\e[D quit b\np reverse-search\n%s' "${extra}" >"${file}" 2>/dev/null || return 1
+	printf '#command\nb quit b\n\\kl quit b\n\\e[D quit b\np reverse-search\nP percent\n%s' "${extra}" >"${file}" 2>/dev/null || return 1
 
 	printf '%s\n' "${file}"
 }
