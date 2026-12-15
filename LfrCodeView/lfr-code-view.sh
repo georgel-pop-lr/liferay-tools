@@ -410,10 +410,13 @@ _lfrCodeViewDiffEdit() {
 # Echo the path of a perl script that colors the marked words of a view. Its
 # arguments are the raw view, the view that less shows, the file of the marks,
 # and an action: render, add WORD PANE, or clear. Each line of the marks file
-# is a color index, a tab, and a word. add marks the word, or removes the mark
-# of a marked word, so a second double-click on a word takes its color away.
-# The first word gets reverse video (the color of a search in less), and each
-# next word gets the first free color of the list. A word only matches as a
+# is a color index, a tab, and a word, after a first line next=N. add marks the
+# word, or removes the mark of a marked word, so a second double-click on a word
+# takes its color away. The first word gets reverse video (the color of a
+# search in less), and each next word gets the next color of the list (N), also
+# when a word before lost its mark. So a new word does not get the color of a
+# word before it, until the 17 colors are used. Then the list starts again, and
+# skips the colors of the marked words. A word only matches as a
 # whole word. The script keeps the color of the line after each word: it
 # writes again the color codes since the last reset. After add, the script
 # makes tmux reload the view in less (R) and search all the marked words, so n
@@ -429,12 +432,20 @@ _lfrCodeViewMarker() {
 		use warnings;
 
 		my ($raw, $shown, $marks, $action, $word, $pane) = @ARGV;
-		my @colors = ("\e[7m", "\e[30;43m", "\e[30;42m", "\e[30;46m", "\e[30;45m", "\e[97;41m", "\e[97;44m", "\e[30;47m");
+		my @colors = (
+			"\e[7m", "\e[30;43m", "\e[30;42m", "\e[30;46m", "\e[30;45m", "\e[97;41m", "\e[97;44m",
+			"\e[30;48;5;208m", "\e[30;48;5;213m", "\e[30;48;5;154m", "\e[30;48;5;117m", "\e[97;48;5;93m",
+			"\e[97;48;5;130m", "\e[97;48;5;30m", "\e[30;48;5;220m", "\e[30;48;5;210m", "\e[30;47m");
 		my %index;
+		my $next = 0;
 
 		if (open my $in, '<', $marks) {
 			while (<$in>) {
 				chomp;
+				if (/^next=(\d+)$/) {
+					$next = $1;
+					next;
+				}
 				my ($i, $w) = split /\t/, $_, 2;
 				$index{$w} = $i if defined $w && $w ne '';
 			}
@@ -448,18 +459,21 @@ _lfrCodeViewMarker() {
 			}
 			else {
 				my %used = map { $_ => 1 } values %index;
-				my $i = 0;
-				$i++ while $used{$i};
-				$index{$word} = $i;
+				my $n = $next;
+				$n++ while $used{$n % @colors} && $n < $next + @colors;
+				$index{$word} = $n % @colors;
+				$next = $n + 1;
 			}
 		}
 		elsif ($action eq 'clear') {
 			%index = ();
+			$next = 0;
 		}
 
 		my @words = sort { $index{$a} <=> $index{$b} } keys %index;
 
 		open my $out, '>', $marks or die "$marks: $!\n";
+		print $out "next=$next\n";
 		print $out "$index{$_}\t$_\n" for @words;
 		close $out;
 

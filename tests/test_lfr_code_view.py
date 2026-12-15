@@ -961,24 +961,39 @@ class MarkerTest(LfrCodeViewTestCase):
 			"[0m + alphaBeta;\n" + ESC + "[32m+" + ESC + "[7malpha" + ESC + "[0m" + ESC +
 			"[32m;" + ESC + "[m\n",
 			shown)
-		self.assertEqual("0\talpha\n1\tbeta\n", read(self.shown + ".marks"))
+		self.assertEqual("next=2\n0\talpha\n1\tbeta\n", read(self.shown + ".marks"))
 
-	def test_a_second_add_removes_the_mark_and_the_next_word_takes_its_color(self):
+	def test_a_second_add_removes_the_mark_and_the_next_word_gets_a_new_color(self):
 		self.run_mark("add", "alpha")
 		self.run_mark("add", "beta")
 		self.run_mark("add", "alpha")
 
 		shown = self.run_mark("add", "alphaBeta")
 
-		self.assertEqual("0\talphaBeta\n1\tbeta\n", read(self.shown + ".marks"))
-		self.assertIn(ESC + "[7malphaBeta" + ESC + "[0m;", shown)
+		self.assertEqual("next=3\n1\tbeta\n2\talphaBeta\n", read(self.shown + ".marks"))
+		self.assertIn(ESC + "[30;42malphaBeta" + ESC + "[0m;", shown)
 		self.assertIn("int alpha = ", shown)
+
+	def test_no_color_comes_twice_until_the_list_ends_and_then_marked_colors_are_skipped(self):
+		for number in range(17):
+			self.run_mark("add", "word%d" % number)
+			self.run_mark("add", "word%d" % number)
+
+		self.assertEqual("next=17\n", read(self.shown + ".marks"))
+
+		# The list starts again, and skips color 0 and 1 of the marked words.
+		write(self.shown + ".marks", "next=17\n0\talpha\n1\tbeta\n")
+
+		self.run_mark("add", "alphaBeta")
+
+		self.assertEqual(
+			"next=20\n0\talpha\n1\tbeta\n2\talphaBeta\n", read(self.shown + ".marks"))
 
 	def test_clear_removes_all_the_marks(self):
 		self.run_mark("add", "alpha")
 
 		self.assertEqual(read(self.raw), self.run_mark("clear"))
-		self.assertEqual("", read(self.shown + ".marks"))
+		self.assertEqual("next=0\n", read(self.shown + ".marks"))
 
 	def test_add_makes_tmux_reload_less_and_search_the_marks(self):
 		self.run_mark("add", "alpha", "%9")
