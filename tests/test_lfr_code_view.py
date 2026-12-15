@@ -39,6 +39,7 @@ import os
 import re
 import pty
 import select
+import shlex
 import shutil
 import struct
 import subprocess
@@ -98,9 +99,14 @@ fi
 	printf 'EDIT %s\\n' "${LFR_CODE_VIEW_EDIT}"
 	printf 'MAP %s\\n' "${LFR_CODE_VIEW_MAP}"
 	printf 'TOP %s\\n' "${LFR_CODE_VIEW_TOP}"
+	printf 'MARK %s\\n' "${LFR_CODE_VIEW_MARK}"
 	for last; do :; done
 	[ -f "${last}" ] && printf 'DIFFLINES %s\\n' "$(wc -l <"${last}")"
 	[ -f "${last}" ] && cp "${last}" "${FAKE_LESS_LOG}.file"
+	if [ -n "${FAKE_LESS_MARK}" ]; then
+		sh "${LFR_CODE_VIEW_MARK}" add "${FAKE_LESS_MARK}"
+		cp "${last}" "${FAKE_LESS_LOG}.marked"
+	fi
 	if [ -n "${FAKE_LESS_EDIT}" ]; then
 		printf '%s\n' "${FAKE_LESS_EDIT}" >>"${LFR_CODE_VIEW_PATH}"
 		sh "${LFR_CODE_VIEW_RENDER}"
@@ -113,7 +119,7 @@ exit "${FAKE_LESS_EXIT:-0}"
 # The stub tmux logs its arguments in the same log as the stub less and fzf, so
 # a test sees the order.
 TMUX_STUB = """#!/bin/sh
-echo "tmux $*" >>"${FAKE_EVENTS}"
+printf 'tmux %s\\n' "$*" >>"${FAKE_EVENTS}"
 """
 
 EDITOR_STUB = """#!/bin/sh
@@ -920,6 +926,84 @@ class HeaderTest(LfrCodeViewTestCase):
 		self.assertEqual(path, "".join(rows))
 
 
+class MarkerTest(LfrCodeViewTestCase):
+	"""The perl script that colors the marked words of a view."""
+
+	def setUp(self):
+		super().setUp()
+
+		self.raw = os.path.join(self.root, "raw")
+		self.shown = os.path.join(self.root, "shown")
+		self.events_file = os.path.join(self.root, "events")
+
+		write(self.raw, "int alpha = beta + alphaBeta;\n" + ESC + "[32m+alpha;" + ESC + "[m\n")
+
+	def run_mark(self, *args):
+		result = self.bash(
+			'perl "$(_lfrCodeViewMarker)" "${RAW}" "${SHOWN}" "${SHOWN}.marks" ' +
+			" ".join(shlex.quote(arg) for arg in args),
+			{"FAKE_EVENTS": self.events_file, "RAW": self.raw, "SHOWN": self.shown})
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return read(self.shown)
+
+	def test_render_with_no_marks_copies_the_view(self):
+		self.assertEqual(read(self.raw), self.run_mark("render"))
+
+	def test_each_word_gets_its_color_and_only_whole_words_match(self):
+		self.run_mark("add", "alpha")
+
+		shown = self.run_mark("add", "beta")
+
+		self.assertEqual(
+			"int " + ESC + "[7malpha" + ESC + "[0m = " + ESC + "[30;43mbeta" + ESC +
+			"[0m + alphaBeta;\n" + ESC + "[32m+" + ESC + "[7malpha" + ESC + "[0m" + ESC +
+			"[32m;" + ESC + "[m\n",
+			shown)
+		self.assertEqual("0\talpha\n1\tbeta\n", read(self.shown + ".marks"))
+
+	def test_a_second_add_removes_the_mark_and_the_next_word_takes_its_color(self):
+		self.run_mark("add", "alpha")
+		self.run_mark("add", "beta")
+		self.run_mark("add", "alpha")
+
+		shown = self.run_mark("add", "alphaBeta")
+
+		self.assertEqual("0\talphaBeta\n1\tbeta\n", read(self.shown + ".marks"))
+		self.assertIn(ESC + "[7malphaBeta" + ESC + "[0m;", shown)
+		self.assertIn("int alpha = ", shown)
+
+	def test_clear_removes_all_the_marks(self):
+		self.run_mark("add", "alpha")
+
+		self.assertEqual(read(self.raw), self.run_mark("clear"))
+		self.assertEqual("", read(self.shown + ".marks"))
+
+	def test_add_makes_tmux_reload_less_and_search_the_marks(self):
+		self.run_mark("add", "alpha", "%9")
+		self.run_mark("add", "beta", "%9")
+		self.run_mark("add", "alpha", "%9")
+		self.run_mark("add", "beta", "%9")
+
+		self.assertEqual(
+			["tmux send -t %9 R", "tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b",
+			 "tmux send -t %9 Enter Escape u",
+			 "tmux send -t %9 R", "tmux send -t %9 / C-k",
+			 "tmux send -t %9 -l -- \\balpha\\b|\\bbeta\\b", "tmux send -t %9 Enter Escape u",
+			 "tmux send -t %9 R", "tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\bbeta\\b",
+			 "tmux send -t %9 Enter Escape u",
+			 "tmux send -t %9 R", "tmux send -t %9 Escape U"],
+			read(self.events_file).splitlines())
+
+	def test_render_and_clear_do_not_call_tmux(self):
+		self.run_mark("add", "alpha")
+		self.run_mark("render")
+		self.run_mark("clear")
+
+		self.assertFalse(os.path.exists(self.events_file))
+
+
 class PageTest(LfrCodeViewTestCase):
 	"""The diff view and the file view, with the stub less."""
 
@@ -980,17 +1064,66 @@ class PageTest(LfrCodeViewTestCase):
 
 		return read(events).splitlines()
 
-	def test_the_view_option_is_set_while_less_shows_a_diff(self):
-		self.assertEqual(
-			["tmux set -p -t %9 @lfr_code_view_view 1", "less",
-			 "tmux set -p -u -t %9 @lfr_code_view_view"],
-			self.events('_lfrCodeViewPage "commit:${SHA}" ""'))
+	def view_events(self, script):
+		events = self.events(script)
+		mark = events[1].rsplit(" ", 1)[-1]
 
-	def test_the_view_option_is_set_while_less_shows_a_file(self):
+		self.assertTrue(mark.startswith(os.path.join(self.tmp, "lfr-code-view.tester.")), mark)
+		self.assertTrue(mark.endswith(".mark"), mark)
 		self.assertEqual(
-			["tmux set -p -t %9 @lfr_code_view_view 1", "less",
-			 "tmux set -p -u -t %9 @lfr_code_view_view"],
-			self.events('_lfrCodeViewFilePage "${PWD}" a.txt 2 3'))
+			["tmux set -p -t %9 @lfr_code_view_view 1",
+			 "tmux set -p -t %9 @lfr_code_view_mark " + mark, "less",
+			 "tmux set -p -u -t %9 @lfr_code_view_view",
+			 "tmux set -p -u -t %9 @lfr_code_view_mark"],
+			events)
+
+	def test_the_view_options_are_set_while_less_shows_a_diff(self):
+		self.view_events('_lfrCodeViewPage "commit:${SHA}" ""')
+
+	def test_the_view_options_are_set_while_less_shows_a_file(self):
+		self.view_events('_lfrCodeViewFilePage "${PWD}" a.txt 2 3')
+
+	def test_diff_page_shows_the_marks_and_the_edit_reads_the_diff(self):
+		write(os.path.join(self.repo, "a.txt"), "line 1\nline 2\nline 3\nline 33\n")
+		self.git("commit", "-q", "-am", "B")
+
+		result = self.bash(
+			'_lfrCodeViewPage "commit:$(git rev-parse HEAD)" ""',
+			{"FAKE_LESS_EXIT": "98", "FAKE_LESS_MARK": "33"})
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		log = read(os.path.join(self.root, "less.log"))
+		diff = [line for line in log.splitlines() if line.startswith("ARG ")][-1][4:]
+		marked = read(os.path.join(self.root, "less.log.marked"))
+
+		self.assertTrue(diff.endswith(".view"), diff)
+		self.assertIn("MARK " + diff + ".mark\n", log)
+		self.assertNotIn(".view", [line for line in log.splitlines() if line.startswith("EDIT")][0])
+
+		# The added line is green: the color of the line comes back after the
+		# word.
+		self.assertIn(
+			ESC + "[32mline " + ESC + "[7m33" + ESC + "[0m" + ESC + "[32m" + ESC + "[m\n", marked)
+
+		keys = read(os.path.join(self.tmp, "lfr-code-view.tester.diff.lesskey"))
+
+		self.assertIn('x noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" clear\\r\\eUR\n', keys)
+
+	def test_file_page_keeps_the_marks_after_an_edit(self):
+		result = self.bash(
+			'_lfrCodeViewFilePage "${PWD}" a.txt',
+			{"FAKE_LESS_EDIT": "line 2 again", "FAKE_LESS_EXIT": "98", "FAKE_LESS_MARK": "2"})
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		edited = read(os.path.join(self.root, "less.log.edited")).splitlines()
+
+		self.assertEqual(
+			"\033[2m     4\033[0m \033[1;32m+\033[0mline \033[7m2\033[0m again", edited[4])
+		self.assertIn(
+			'x noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" clear\\r\\eUR\n',
+			read(os.path.join(self.tmp, "lfr-code-view.tester.file.lesskey")))
 
 	def test_the_list_option_is_set_while_fzf_runs(self):
 		self.assertEqual(

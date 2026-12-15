@@ -44,9 +44,10 @@ _lfrCodeViewHelp() {
 		The marks come again after each edit.
 		The editor is VISUAL, then EDITOR, then nano (with -L: no added final
 		newline). less reloads the file after the edit. In tmux, a double-click
-		on a word in less searches that word, so less highlights each
-		occurrence: n goes to the next one, p or N to the previous one, and Esc u
-		clears the highlight.
+		on a word marks each occurrence in a color, and the marks of the words
+		before stay. A double-click on a marked word removes its mark, and x
+		clears all the marks. n goes to the next marked word, p or N to the
+		previous one.
 
 		The picker lists, leaving out what does not apply, and previews the
 		highlighted entry (a diffstat; local previews git status --short; a file
@@ -406,6 +407,147 @@ _lfrCodeViewDiffEdit() {
 	printf '%s\n' "${file}"
 }
 
+# Echo the path of a perl script that colors the marked words of a view. Its
+# arguments are the raw view, the view that less shows, the file of the marks,
+# and an action: render, add WORD PANE, or clear. Each line of the marks file
+# is a color index, a tab, and a word. add marks the word, or removes the mark
+# of a marked word, so a second double-click on a word takes its color away.
+# The first word gets reverse video (the color of a search in less), and each
+# next word gets the first free color of the list. A word only matches as a
+# whole word. The script keeps the color of the line after each word: it
+# writes again the color codes since the last reset. After add, the script
+# makes tmux reload the view in less (R) and search all the marked words, so n
+# and p go from one to the next. ESC u then hides the search color of less,
+# which would cover the marks. With no marks left, ESC U clears the search.
+_lfrCodeViewMarker() {
+	local file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.mark.pl"
+
+	command -v perl >/dev/null 2>&1 || return 1
+
+	cat >"${file}" 2>/dev/null <<-'EOF' || return 1
+		use strict;
+		use warnings;
+
+		my ($raw, $shown, $marks, $action, $word, $pane) = @ARGV;
+		my @colors = ("\e[7m", "\e[30;43m", "\e[30;42m", "\e[30;46m", "\e[30;45m", "\e[97;41m", "\e[97;44m", "\e[30;47m");
+		my %index;
+
+		if (open my $in, '<', $marks) {
+			while (<$in>) {
+				chomp;
+				my ($i, $w) = split /\t/, $_, 2;
+				$index{$w} = $i if defined $w && $w ne '';
+			}
+			close $in;
+		}
+
+		if ($action eq 'add') {
+			exit 0 if !defined $word || $word !~ /\S/;
+			if (exists $index{$word}) {
+				delete $index{$word};
+			}
+			else {
+				my %used = map { $_ => 1 } values %index;
+				my $i = 0;
+				$i++ while $used{$i};
+				$index{$word} = $i;
+			}
+		}
+		elsif ($action eq 'clear') {
+			%index = ();
+		}
+
+		my @words = sort { $index{$a} <=> $index{$b} } keys %index;
+
+		open my $out, '>', $marks or die "$marks: $!\n";
+		print $out "$index{$_}\t$_\n" for @words;
+		close $out;
+
+		sub whole {
+			my ($w, $p, $left, $right) = @_;
+			return ($w =~ /^\w/ ? $left : '') . $p . ($w =~ /\w$/ ? $right : '');
+		}
+
+		open my $src, '<', $raw or die "$raw: $!\n";
+		open my $dst, '>', $shown or die "$shown: $!\n";
+
+		if (@words) {
+			my $all = join '|', map { whole($_, quotemeta $_, '(?<!\w)', '(?!\w)') } sort { length $b <=> length $a } @words;
+
+			while (my $line = <$src>) {
+				my ($state, $result) = ('', '');
+				for my $part (split /(\e\[[0-9;]*m)/, $line) {
+					if ($part =~ /^\e\[([0-9;]*)m$/) {
+						my $codes = $1;
+						$state = $codes =~ /^0?$/ ? '' : $codes =~ /^0;/ ? $part : $state . $part;
+					}
+					else {
+						$part =~ s/($all)/$colors[$index{$1} % @colors] . $1 . "\e[0m" . $state/ge;
+					}
+					$result .= $part;
+				}
+				print $dst $result;
+			}
+		}
+		else {
+			print $dst $_ while <$src>;
+		}
+
+		close $dst;
+
+		exit 0 if $action ne 'add' || !defined $pane;
+
+		# R drops the keys that wait in the input of less, so wait for it before
+		# the search.
+		system 'tmux', 'send', '-t', $pane, 'R';
+		select undef, undef, undef, 0.2;
+
+		if (@words) {
+			my $search = join '|', map { (my $p = $_) =~ s/([][\\.^\$*+?(){}|])/\\$1/g; whole($_, $p, '\b', '\b') } @words;
+			system 'tmux', 'send', '-t', $pane, '/', 'C-k';
+			system 'tmux', 'send', '-t', $pane, '-l', '--', $search;
+			system 'tmux', 'send', '-t', $pane, 'Enter', 'Escape', 'u';
+		}
+		else {
+			system 'tmux', 'send', '-t', $pane, 'Escape', 'U';
+		}
+	EOF
+
+	printf '%s\n' "${file}"
+}
+
+# Write the script of the marks of a view ($3.mark) and the view itself, with no
+# marks yet. $1 is the perl script of _lfrCodeViewMarker, $2 the raw view, and
+# $3 the view that less shows. The marks are in $3.marks.
+_lfrCodeViewMarks() {
+	printf 'exec perl %q %q %q %q "$@"\n' "${1}" "${2}" "${3}" "${3}.marks" >"${3}.mark"
+	: >"${3}.marks"
+	sh "${3}.mark" render
+}
+
+# Echo the lesskey line of x: it clears the marks, clears the search of the
+# double-clicks (ESC U), and reloads the view (R). R comes last: it drops the
+# keys that wait in the input.
+_lfrCodeViewClearKey() {
+	printf '%s\n' 'x noaction \#^Psh "${LFR_CODE_VIEW_MARK}" clear\r\eUR'
+}
+
+# Set the pane options of a view while less runs: @lfr_code_view_view, and
+# @lfr_code_view_mark with the script of the marks ($1). With no argument,
+# unset both. Outside tmux, do nothing.
+_lfrCodeViewPaneOptions() {
+	[ -n "${TMUX_PANE}" ] || return 0
+
+	if [ -n "${1:-}" ]; then
+		tmux set -p -t "${TMUX_PANE}" @lfr_code_view_view 1 2>/dev/null
+		tmux set -p -t "${TMUX_PANE}" @lfr_code_view_mark "${1}" 2>/dev/null
+	else
+		tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_view 2>/dev/null
+		tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_mark 2>/dev/null
+	fi
+	return 0
+}
+
 # Echo the editor: VISUAL, then EDITOR, then nano. nano gets -m, so a click on
 # a key of its shortcut bar runs it (~/.nanorc colors the bar as buttons), and
 # -L, so a save does not add a final newline that the source file does not have.
@@ -421,7 +563,7 @@ _lfrCodeViewEditor() {
 # Page one entry's diff, with the keys on the bottom line. Returns 0 to
 # stay in the loop (b), 1 to leave (q), 3 to open a file of the entry (o).
 _lfrCodeViewPage() {
-	local value="${1}" base="${2}" keys map edit diff status
+	local value="${1}" base="${2}" keys map edit marker diff status
 	local editor
 
 	editor="$(_lfrCodeViewEditor)"
@@ -429,33 +571,37 @@ _lfrCodeViewPage() {
 	# The keys are on the bottom line, the percent first, as many as fit.
 	local toolbar
 
-	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 'o open a file' '/ search' 'n next' 'p|N prev' 'double-click highlight')"
+	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 'o open a file' '/ search' 'n next' 'p|N prev' 'x clear' 'double-click highlight')"
 
 	# v runs the editor on the file and the line of the top line of the screen
 	# (%lt), and the mark z keeps the place. The paths come in the environment: in
 	# a # command less reads ".", "?", and ":" as prompt characters. o quits with
 	# its own code (111, the code of o), and the loop then opens the file search
-	# over the files of this entry.
-	if map="$(_lfrCodeViewDiffMap)" && edit="$(_lfrCodeViewDiffEdit)" &&
-		keys="$(_lfrCodeViewKeys diff.lesskey "v set-mark z\\#^Psh \"\${LFR_CODE_VIEW_EDIT}\" %lt\\r'z"$'\n'"o quit o"$'\n')" &&
+	# over the files of this entry. x clears the marks of the double-clicks: less
+	# shows the copy of the diff with the marks (diff.view), and the edit script
+	# reads the diff itself.
+	if map="$(_lfrCodeViewDiffMap)" && edit="$(_lfrCodeViewDiffEdit)" && marker="$(_lfrCodeViewMarker)" &&
+		keys="$(_lfrCodeViewKeys diff.lesskey "v set-mark z\\#^Psh \"\${LFR_CODE_VIEW_EDIT}\" %lt\\r'z"$'\n'"o quit o"$'\n'"$(_lfrCodeViewClearKey)"$'\n')" &&
 		diff="$(mktemp "${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.diff.XXXXXX")"; then
 		_lfrCodeViewDiff "${value}" "${base}" >"${diff}"
+		_lfrCodeViewMarks "${marker}" "${diff}" "${diff}.view"
 
 		# No -F: a diff that fits one screen must still wait, or there is nowhere to
 		# press b. No -X either, so the diff is cleared and the list comes back clean.
 		# less opens the diff as a file, so the edit script can read it, and less is
 		# the foreground process of the pane: the tmux double-click checks for it.
 		# While less runs, the pane option @lfr_code_view_view is set: tmux then
-		# sends b for Esc and for a click on "back" in the bottom line.
-		[ -n "${TMUX_PANE}" ] && tmux set -p -t "${TMUX_PANE}" @lfr_code_view_view 1 2>/dev/null
+		# sends b for Esc and for a click on "back" in the bottom line. The pane
+		# option @lfr_code_view_mark gives tmux the script of the marks.
+		_lfrCodeViewPaneOptions "${diff}.view.mark"
 		LESSKEYIN="${keys}" LFR_CODE_VIEW_DIFF="${diff}" LFR_CODE_VIEW_EDIT="${edit}" \
 			LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_MAP="${map}" \
-			LFR_CODE_VIEW_TOP="$(git rev-parse --show-toplevel)" \
-			less -R -P"${toolbar}" -- "${diff}"
+			LFR_CODE_VIEW_MARK="${diff}.view.mark" LFR_CODE_VIEW_TOP="$(git rev-parse --show-toplevel)" \
+			less -R -P"${toolbar}" -- "${diff}.view"
 		status="$?"
-		[ -n "${TMUX_PANE}" ] && tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_view 2>/dev/null
+		_lfrCodeViewPaneOptions
 
-		rm -f -- "${diff}"
+		rm -f -- "${diff}" "${diff}.view" "${diff}.view.marks" "${diff}.view.mark"
 
 		case "${status}" in
 		98) return 0 ;;
@@ -518,14 +664,14 @@ _lfrCodeViewNumbers() {
 # copy again, and R reloads it.
 # Returns 0 to go back to the list (b), 1 to leave (q).
 _lfrCodeViewFilePage() {
-	local top="${1}" path="${2}" start="${3}" end="${4}" keys numbers header rows view render status
+	local top="${1}" path="${2}" start="${3}" end="${4}" keys numbers marker header rows view render status
 	local editor
 
 	editor="$(_lfrCodeViewEditor)"
 	local toolbar
 	local -a jump=()
 
-	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' '/ search' 'n next' 'p|N prev' 'double-click highlight')"
+	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' '/ search' 'n next' 'p|N prev' 'x clear' 'double-click highlight')"
 
 	[ -n "${end}" ] && [ "${end}" -lt "${start}" ] && end="${start}"
 
@@ -542,31 +688,36 @@ _lfrCodeViewFilePage() {
 	# environment: in a # command less reads ".", "?", and ":" as prompt
 	# characters. In a file shorter than the jump line (-j.25), %lj is "?": v
 	# then opens the first line. The keys are on the bottom line, as in a diff.
+	# The render script writes the raw view (view.raw), then the view with the
+	# marks of the double-clicks, so the marks stay after an edit.
 	header="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.header"
 	rows="$(_lfrCodeViewHeader "${header}" "${path}")"
 	[ -n "${start}" ] && jump=("+$((start + rows))g")
 
-	if keys="$(_lfrCodeViewKeys file.lesskey "v set-mark z\\#^Pl=\"%lj\"; [ \"\$l\" -gt ${rows} ] 2>/dev/null || l=$((rows + 1)); \${LFR_CODE_VIEW_EDITOR} +\$((l - ${rows})) \"\${LFR_CODE_VIEW_PATH}\"; sh \"\${LFR_CODE_VIEW_RENDER}\"\\rR'z"$'\n')" &&
+	if marker="$(_lfrCodeViewMarker)" &&
+		keys="$(_lfrCodeViewKeys file.lesskey "v set-mark z\\#^Pl=\"%lj\"; [ \"\$l\" -gt ${rows} ] 2>/dev/null || l=$((rows + 1)); \${LFR_CODE_VIEW_EDITOR} +\$((l - ${rows})) \"\${LFR_CODE_VIEW_PATH}\"; sh \"\${LFR_CODE_VIEW_RENDER}\"\\rR'z"$'\n'"$(_lfrCodeViewClearKey)"$'\n')" &&
 		view="$(mktemp "${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.view.XXXXXX")"; then
 		render="${view}.sh"
 		printf 'git -C %q diff --no-color --no-ext-diff -U0 HEAD -- %q >%q 2>/dev/null\n' \
 			"${top}" "${path}" "${view}.git" >"${render}"
 		printf 'awk -v h=%q -v g=%q -v s=%q -v e=%q -f %q %q >%q\n' "${header}" \
 			"${view}.git" "${start:-0}" "${end:-0}" "${numbers}" "${top}/${path}" \
-			"${view}" >>"${render}"
+			"${view}.raw" >>"${render}"
 		sh "${render}"
+		_lfrCodeViewMarks "${marker}" "${view}.raw" "${view}"
+		printf 'sh %q render\n' "${view}.mark" >>"${render}"
 
-		[ -n "${TMUX_PANE}" ] && tmux set -p -t "${TMUX_PANE}" @lfr_code_view_view 1 2>/dev/null
+		_lfrCodeViewPaneOptions "${view}.mark"
 		(
 			cd "${top}" || exit 1
 			LESSKEYIN="${keys}" LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_PATH="${path}" \
-				LFR_CODE_VIEW_RENDER="${render}" \
+				LFR_CODE_VIEW_MARK="${view}.mark" LFR_CODE_VIEW_RENDER="${render}" \
 				less -R -x4 -j.25 --header="${rows}" -P"${toolbar}" "${jump[@]}" -- "${view}"
 		)
 		status="$?"
-		[ -n "${TMUX_PANE}" ] && tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_view 2>/dev/null
+		_lfrCodeViewPaneOptions
 
-		rm -f -- "${view}" "${view}.git" "${render}"
+		rm -f -- "${view}" "${view}.raw" "${view}.git" "${view}.marks" "${view}.mark" "${render}"
 
 		[ "${status}" = "98" ] && return 0
 		return 1
