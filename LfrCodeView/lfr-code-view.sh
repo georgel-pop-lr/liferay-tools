@@ -47,8 +47,8 @@ _lfrCodeViewHelp() {
 		on a word marks each occurrence in a color, and the marks of the words
 		before stay. Or select a word, then press s (or click mark). s does not
 		remove a mark, so a second s keeps the color. A double-click on a marked word removes its mark, and x
-		clears all the marks. n goes to the next marked word, p or N to the
-		previous one.
+		clears all the marks. n goes to the next marked word, m or N to the
+		previous one. p goes to a percent, such as 50p.
 
 		At the start, lfrCodeView clears the screen and the scrollback of the
 		terminal (in tmux, the history of the pane).
@@ -191,12 +191,12 @@ _lfrCodeViewKeys() {
 	# sequence (ESC O D, since less puts the keypad in transmit mode); ESC [ D is the
 	# same key on a terminal that did not switch, so bind both. Rebinding it costs
 	# only left horizontal scrolling, which diffs (wrapped by default) do not use,
-	# and ESC-( still does that. p goes to the previous match, as N does: it is
-	# easier to type. p was "go to a percent": P and % do that now. P was "go to
-	# a byte offset". Rewritten every time, so an older file from a previous
+	# and ESC-( still does that. m goes to the previous match, as N does: m is
+	# next to n. m was "set a mark", which the views do not need (v sets its mark
+	# with set-mark). p and % still go to a percent. Rewritten every time, so an older file from a previous
 	# version cannot linger.
 	file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.${name}"
-	printf '#command\nb quit b\n\\kl quit b\n\\e[D quit b\np reverse-search\nP percent\n%s' "${extra}" >"${file}" 2>/dev/null || return 1
+	printf '#command\nb quit b\n\\kl quit b\n\\e[D quit b\nm reverse-search\n%s' "${extra}" >"${file}" 2>/dev/null || return 1
 
 	printf '%s\n' "${file}"
 }
@@ -723,7 +723,7 @@ _lfrCodeViewPage() {
 	# The keys are on the bottom line, the percent first, as many as fit.
 	local toolbar
 
-	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 'o open file' 'a added only' '/ search' 'n next' 'p|N prev' 's|double-click mark' 'x clear')"
+	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 'o open file' 'a added only' '/ search' 'n next' 'm|N prev' 's|double-click mark' 'x clear')"
 
 	# v runs the editor on the file and the line of the top line of the screen
 	# (%lt), and the mark z keeps the place. The paths come in the environment: in
@@ -824,7 +824,7 @@ _lfrCodeViewFilePage() {
 	local toolbar
 	local -a jump=()
 
-	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' '/ search' 'n next' 'p|N prev' 's|double-click mark' 'x clear')"
+	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' '/ search' 'n next' 'm|N prev' 's|double-click mark' 'x clear')"
 
 	[ -n "${end}" ] && [ "${end}" -lt "${start}" ] && end="${start}"
 

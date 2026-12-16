@@ -327,7 +327,7 @@ class KeysTest(LfrCodeViewTestCase):
 
 		self.assertEqual(0, result.returncode, result.stderr)
 		self.assertEqual(
-			["#command", "b quit b", "\\kl quit b", "\\e[D quit b", "p reverse-search", "P percent", "v x", "o quit o"],
+			["#command", "b quit b", "\\kl quit b", "\\e[D quit b", "m reverse-search", "v x", "o quit o"],
 			result.stdout.splitlines())
 
 	def test_the_file_is_one_for_each_name(self):

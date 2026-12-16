@@ -112,7 +112,7 @@ give `Esc` alone, because the arrow keys also start with `Esc`.
 | Where | Toolbar | Keys |
 | --- | --- | --- |
 | the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `esc`, `ctrl-c`, or `q` in an empty search input quit (`←` moves in the input) |
-| a diff | the bottom line of the view | `←`, `esc`, or `b` back to the list, `v` edit the file of the top line of the screen at that line (a line of the stat, such as ` a.txt | 4 ++`, opens the first change of that file; another header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit; the file opens on its first changed lines of this diff, marked, so for an old commit the lines can be moved), `a` show only the added code (see [Only the added code](#only-the-added-code)), a double-click on a word marks it in a color (see [Highlight a word](#highlight-a-word)), `s` mark the selected word, `x` clear the marks, `n` next match, `p` or `N` previous match (`p` is easier to type; `P` or `%` goes to a percent, such as `50P`), `q` quit |
+| a diff | the bottom line of the view | `←`, `esc`, or `b` back to the list, `v` edit the file of the top line of the screen at that line (a line of the stat, such as ` a.txt | 4 ++`, opens the first change of that file; another header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit; the file opens on its first changed lines of this diff, marked, so for an old commit the lines can be moved), `a` show only the added code (see [Only the added code](#only-the-added-code)), a double-click on a word marks it in a color (see [Highlight a word](#highlight-a-word)), `s` mark the selected word, `x` clear the marks, `n` next match, `m` or `N` previous match (`m` is next to `n`), `p` or `%` go to a percent, such as `50p`, `q` quit |
 
 The arrows drive the whole thing (right goes in, left comes back out) and the
 letters still work, so use whichever you reach for. One `lfrCodeView` reads as
@@ -208,7 +208,7 @@ match:
   `mark` do not remove a mark: a second `s` on the same word keeps its color.
 - A double-click on a marked word removes its mark. The next new word does
   not take its color: it gets the next color of the list.
-- `n` goes to the next marked word, and `p` or `N` to the previous one, from
+- `n` goes to the next marked word, and `m` or `N` to the previous one, from
   each of the words.
 - `x` (or a click on `clear`) removes all the marks.
 - The marks stay after an edit with `v`. Each new view starts with no marks.
@@ -216,7 +216,7 @@ match:
 less here uses GNU regex, so one search cannot give each word its own color.
 So the script of `_lfrCodeViewMarker` (perl) writes the marks into a copy of
 the view, and less reloads it (`R`). After `R` the script searches all the
-marked words (`/`, `^K`), so `n` and `p` work, and `ESC u` hides the search
+marked words (`/`, `^K`), so `n` and `m` work, and `ESC u` hides the search
 color, which would cover the marks. less keeps the byte position of the top
 line on `R`. So each line of the view ends with an invisible filler code
 (`ESC [0...0m`, 96 bytes), and the marks of a line use bytes of its filler.
@@ -228,7 +228,7 @@ script types `=` before `R`. `=` shows `line N` (less `-P=line %lj`). After
 
 In another less, such as `man`, a double-click searches the word as plain text
 (`/`, `^K`, and `^R`). less then highlights each occurrence, and the view stays
-where it is (`^K`). `n` goes to the next one, `p` or `N` to the previous one,
+where it is (`^K`). `n` goes to the next one, `N` to the previous one,
 and `Esc` `u` clears the highlight. The word also goes to the clipboard, as
 before. The binding is `DoubleClick1Pane` in `~/.tmux.conf`
 (dev-config). It acts only when the program of the pane is `less` or `man`. So
