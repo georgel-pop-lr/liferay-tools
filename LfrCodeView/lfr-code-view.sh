@@ -164,8 +164,8 @@ _lfrCodeViewLine() {
 }
 
 # Emit one "commit:<sha>\t<label>" picker line per commit, newest first, for the
-# git log arguments given. The label starts with the number of the commit: the
-# oldest is 1, so the newest shows how many commits there are.
+# git log arguments given. The label starts with the number of the row, from 1
+# on top, so the last row shows how many commits there are.
 _lfrCodeViewCommits() {
 	local commits
 
@@ -174,10 +174,10 @@ _lfrCodeViewCommits() {
 		"$@")"
 	[ -n "${commits}" ] || return 0
 
-	printf '%s\n' "${commits}" | awk -v n="$(printf '%s\n' "${commits}" | grep -c .)" '
+	printf '%s\n' "${commits}" | awk '
 		{
 			i = index($0, "\t")
-			printf "%s%2d  %s\n", substr($0, 1, i), n - NR + 1, substr($0, i + 1)
+			printf "%s%2d  %s\n", substr($0, 1, i), NR, substr($0, i + 1)
 		}'
 }
 

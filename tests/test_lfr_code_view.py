@@ -1000,7 +1000,7 @@ class HeaderTest(LfrCodeViewTestCase):
 
 class CommitsTest(LfrCodeViewTestCase):
 
-	def test_each_commit_starts_with_its_number_and_the_oldest_is_1(self):
+	def test_each_commit_starts_with_its_number_from_1_on_top(self):
 		for name in ("a", "b", "c"):
 			self.commit({name + ".txt": name}, "Add " + name)
 
@@ -1009,7 +1009,7 @@ class CommitsTest(LfrCodeViewTestCase):
 			for line in self.bash("_lfrCodeViewCommits").stdout.splitlines()]
 
 		self.assertEqual(
-			[" 3  Add c", " 2  Add b", " 1  Add a"],
+			[" 1  Add c", " 2  Add b", " 3  Add a"],
 			[label[:4] + label.rsplit("  ", 1)[1] for label in labels])
 
 	def test_no_commit_writes_nothing(self):

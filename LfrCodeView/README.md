@@ -20,10 +20,10 @@ On a ticket branch that is what you want by default:
 $ lfrcv
 view> local   uncommitted         2 file(s), untracked included
       branch  vs upstream/master  4 commit(s) on top of it
-       4  57a2c45  2026-07-29  LPD-99541 Baseline
-       3  a41e18c  2026-07-29  LPD-99541 Test the language selector renders localized URLs
-       2  3d170e7  2026-07-29  LPD-99541 Link the language selector to final localized URLs
-       1  edd7a01  2026-07-29  LPD-99541 Add a getAlternateURLs overload that keeps the i18n path
+       1  57a2c45  2026-07-29  LPD-99541 Baseline
+       2  a41e18c  2026-07-29  LPD-99541 Test the language selector renders localized URLs
+       3  3d170e7  2026-07-29  LPD-99541 Link the language selector to final localized URLs
+       4  edd7a01  2026-07-29  LPD-99541 Add a getAlternateURLs overload that keeps the i18n path
 ```
 
 At the start, `lfrCodeView` clears the screen and the scrollback of the terminal,
@@ -50,8 +50,8 @@ entry, `fzf` auto-selects it and its diff opens without showing the list:
 | `<n> <sha> <date> <subject>` | `git show <sha>` for one commit, 50 listed at most |
 
 Rows that do not apply are left out, so on a clean worktree you get just the
-commits. Each commit starts with its number. The oldest commit is 1, so the
-number of the newest commit tells how many commits there are.
+commits. Each commit starts with its number, from 1 on top (the newest). The
+number of the last commit tells how many commits there are.
 
 In a diff, each line of a hunk starts with its line number in the new file. A
 removed line has no number. The `@@` line of each hunk shows the path of the
