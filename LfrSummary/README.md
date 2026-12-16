@@ -3,9 +3,13 @@
 Start a new Claude session from an auto summary.
 
 The Claude hook `~/.claude/hooks/auto-summary.py` writes a summary of each
-session that is idle for 30 minutes to `~/.cache/claude-auto-summary/`, and
+session that is idle for 55 minutes to `~/.cache/claude-auto-summary/`, and
 shows a notification. A click on the notification starts the summary in a new
 tmux window. `lfrSummary` is for a summary that you did not click in time.
+
+If you write in the old session again, the hook deletes its summary and closes
+its notification. Thus the list shows only the sessions that you did not go
+back to.
 
 A new session reads only the summary, so the cold cache of the old session does
 not matter. Do not continue the old session for this reason.

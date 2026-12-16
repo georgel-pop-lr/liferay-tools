@@ -2,7 +2,8 @@
 # lfrSummary command).
 #
 # The Claude hook ~/.claude/hooks/auto-summary.py writes a summary of each
-# session that is idle for 30 minutes to ~/.cache/claude-auto-summary/. This
+# session that is idle for 55 minutes to ~/.cache/claude-auto-summary/. If
+# you write in the old session again, the hook deletes its summary. This
 # command only calls that hook script (--list and --start), so the click on
 # the notification and this command start claude in the same way.
 #
@@ -22,7 +23,9 @@ lfrSummary() {
 
 			The new session reads only the summary, so the cold cache of the
 			old session does not matter. Claude starts in the folder of the
-			old session, in this terminal.
+			old session, in this terminal. If you write in the old session
+			again, its summary is deleted, so the list shows only the
+			sessions that you did not go back to.
 
 			Usage:
 			  lfrSummary          list the summaries, then pick one by number
