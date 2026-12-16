@@ -237,6 +237,7 @@ lfrBundles stop-all       # stop every running bundle (asks to confirm)
 lfrBundles cd [<name>]    # cd to a bundle's Liferay home; never starts or stops anything
 lfrBundles upgrade [<name>] [args]   # run a stopped bundle's database upgrade tool
 lfrBundles wait <name> [--timeout S] [--quiet S] [--broken S]   # wait until a starting bundle is ready
+lfrBundles watch <name> [--interval S]   # watch a running bundle, one line per problem
 lfrBundlesLog [<name>] [-n N]   # follow the newest liferay log of a bundle
 ```
 
@@ -249,6 +250,15 @@ seconds (default 120) and the log has an `ERROR` on an `http-nio` thread. A
 slow boot does not answer 5xx with request errors, so the wait does not stay
 silent on a broken bundle until the timeout. While HTTP is not 200, it prints a
 `still waiting` line with the HTTP code every 5 minutes. Run it in a Monitor.
+
+`lfrBundles watch` checks a running bundle every `--interval` seconds (default
+30). One check takes about 0.2 s: `kill -0` on the JVM, one `curl`, one `jstat`
+(from the JDK of the JVM), and the new lines of the liferay log. It is silent
+while the bundle is healthy. It prints one `WARN` line when HTTP is not 200 for
+two checks in a row, or when the heap old generation is above 90% while full GCs
+go up. It prints a `FAILED` line for each new `OutOfMemoryError` or `FATAL` in the
+log. It exits 1 when the JVM exits. Start it in a Monitor after each bundle start,
+so that a bad bundle shows in 30 s, not at the end of a long test run.
 
 `lfrBundles cd` jumps into the bundle to edit `portal-ext.properties`, read
 logs, or run a tool by hand. It lands in the Liferay home: the bundle

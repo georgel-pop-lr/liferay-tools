@@ -11,6 +11,7 @@
 #   lfrBundles cd [<bundle>]             jump to a bundle's Liferay home, no start
 #   lfrBundles upgrade [<bundle>]        run the bundle's database upgrade tool
 #   lfrBundles wait <bundle>             wait until a starting bundle is ready
+#   lfrBundles watch <bundle>            watch a running bundle, one line per problem
 #
 # It also defines lfrBundlesLog (aliases lfrBundleLog and lfrbl):
 #   lfrBundlesLog [<bundle>] [-n N]      follow the newest liferay log of a bundle
@@ -476,6 +477,114 @@ _lfrBundleWait() {
 	done
 }
 
+# Watch a running bundle in a loop. Silent while it is healthy; one line for
+# each change: the JVM exits, HTTP is not 200 two checks in a row, the old
+# generation stays above 90% while full GCs go up, or the log gets an
+# OutOfMemoryError or a FATAL. One check costs about 0.2 s, so the default
+# interval is 30 s. Run it in a Monitor.
+_lfrBundleWatch() {
+	local name="" interval=30
+
+	while [ "$#" -gt 0 ]; do
+		case "${1}" in
+		--interval) interval="${2:?}"; shift 2 ;;
+		*) name="${1}"; shift ;;
+		esac
+	done
+
+	if [ -z "${name}" ]; then
+		echo "lfrBundles watch: name the bundle (a path or a name); there is no picker here" >&2
+		return 1
+	fi
+
+	local path home pid port jstat
+	path="$(_lfrBundleResolve "${name}")" || return 1
+	home="$(_lfrBundleHome "${path}")"
+	pid="$(_lfrBundlePidForDir "${path}")"
+
+	if [ -z "${pid}" ]; then
+		echo "lfrBundles watch: FAILED, no JVM runs for ${path}"
+		return 1
+	fi
+
+	port="$(sed -n 's/^[[:space:]]*portal\.instance\.inet\.socket\.address[[:space:]]*=[[:space:]]*[^:]*:\([0-9]\{1,\}\).*/\1/p' \
+		"${home}/portal-ext.properties" 2>/dev/null | tail -1)"
+	jstat="$(dirname "$(readlink "/proc/${pid}/exe")")/jstat"
+
+	[ -x "${jstat}" ] || jstat=""
+
+	echo "lfrBundles watch: JVM ${pid}, HTTP ${port:-?}, every ${interval} s${jstat:+, heap by jstat} (${path})"
+
+	local bad_http=0 code fgc gc heap="" http="" log="" new old old_fgc="" size start=0
+
+	while :; do
+		if ! kill -0 "${pid}" 2>/dev/null; then
+			echo "lfrBundles watch: FAILED, the JVM ${pid} exited"
+			return 1
+		fi
+
+		if [ -n "${port}" ]; then
+			code="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "http://localhost:${port}/" 2>/dev/null)"
+
+			if [ "${code}" = 200 ]; then
+				bad_http=0
+
+				if [ -n "${http}" ]; then
+					http=""
+					echo "lfrBundles watch: OK, HTTP 200 again"
+				fi
+			else
+				bad_http=$((bad_http + 1))
+
+				if [ "${bad_http}" -ge 2 ] && [ -z "${http}" ]; then
+					http=bad
+					echo "lfrBundles watch: WARN, HTTP ${code:-000} on port ${port} for ${bad_http} checks"
+				fi
+			fi
+		fi
+
+		if [ -n "${jstat}" ]; then
+			gc="$("${jstat}" -gcutil "${pid}" 2>/dev/null | awk 'NR == 2 { print $4, $9 }')"
+			old="${gc%% *}"
+			fgc="${gc##* }"
+
+			if [ -n "${old}" ] && [ -n "${old_fgc}" ] && [ "${fgc}" -gt "${old_fgc}" ] 2>/dev/null &&
+				awk -v o="${old}" 'BEGIN { exit !(o > 90) }'; then
+				if [ -z "${heap}" ]; then
+					heap=full
+					echo "lfrBundles watch: WARN, heap old generation ${old}%, full GC ${old_fgc} -> ${fgc}: restart the bundle before the next run"
+				fi
+			elif [ -n "${heap}" ] && [ -n "${old}" ] && awk -v o="${old}" 'BEGIN { exit !(o < 80) }'; then
+				heap=""
+				echo "lfrBundles watch: OK, heap old generation ${old}%"
+			fi
+
+			[ -n "${fgc}" ] && old_fgc="${fgc}"
+		fi
+
+		new="$(ls -t "${home}"/logs/liferay.*.log 2>/dev/null | head -1)"
+
+		if [ "${new}" != "${log}" ]; then
+			log="${new}"
+			start="$(stat -c %s "${log}" 2>/dev/null || echo 0)"
+		elif [ -n "${log}" ]; then
+			size="$(stat -c %s "${log}" 2>/dev/null || echo 0)"
+
+			if [ "${size}" -gt "${start}" ]; then
+				tail -c +"$((start + 1))" "${log}" | head -c "$((size - start))" |
+					command grep -m 3 -E 'OutOfMemoryError|^[0-9-]+ [0-9:.]+ FATAL ' |
+					while IFS= read -r line; do
+						echo "lfrBundles watch: FAILED, log: ${line:0:300}"
+					done
+			fi
+
+			start="${size}"
+		fi
+
+		sleep "${interval}"
+	done
+}
+
 # Follow the newest liferay.*.log of a bundle. $1 is an optional bundle
 # name/path (empty opens the picker); -n N sets how many old lines to show
 # first (default 100). The daily log changes its name at midnight, so run it
@@ -522,6 +631,11 @@ lfrBundles() {
 	wait)
 		shift
 		_lfrBundleWait "$@"
+		return
+		;;
+	watch)
+		shift
+		_lfrBundleWatch "$@"
 		return
 		;;
 	status | ls)
@@ -577,6 +691,14 @@ lfrBundles() {
 			                                (default 120) while the log has an ERROR
 			                                on an http-nio thread (a broken bundle,
 			                                not a slow boot). Run it in a Monitor.
+			  lfrBundles watch <bundle> [--interval S]
+			                                watch a running bundle every S s (default
+			                                30): silent while healthy, one line when
+			                                the JVM exits (exit 1), HTTP is not 200
+			                                two checks in a row, the heap old
+			                                generation is above 90% while full GCs go
+			                                up, or the log gets an OutOfMemoryError
+			                                or a FATAL. Run it in a Monitor.
 
 			Toggle means a stopped bundle is started and a running one is stopped.
 			Press Esc to cancel the picker.
