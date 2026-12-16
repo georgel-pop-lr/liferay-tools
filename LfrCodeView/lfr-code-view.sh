@@ -462,6 +462,9 @@ _lfrCodeViewMarker() {
 		my ($raw, $shown, $marks, $action, $word, $pane) = @ARGV;
 		my $from_less = $action eq 'buffer' || $action eq 'clear' || $action eq 'added';
 
+		# tmux runs s, x, and a with the pane. less runs them in the pane.
+		$pane = $ENV{TMUX_PANE} if $from_less && (!defined $pane || $pane eq '');
+
 		# The tmux buffer of the last selection. A mark from tmux (a double-click,
 		# s, or mark) copies the selection into a new buffer, so the buffer tells
 		# if the selection is new.
@@ -481,7 +484,6 @@ _lfrCodeViewMarker() {
 			$word = `tmux show-buffer -b '$name' 2>/dev/null`;
 			$word =~ s/^\s+|\s+$//g;
 			exit 0 if $word =~ /\n/;
-			$pane = $ENV{TMUX_PANE};
 			$action = 'add';
 		}
 		my @colors = (
@@ -577,6 +579,10 @@ _lfrCodeViewMarker() {
 			}
 			return @kept;
 		};
+		# a hides the removed lines of a diff. A view with no hunk, such as a file,
+		# stays as it is.
+		exit 0 if $action eq 'added' && !grep { /^(?:\e\[[0-9;]*m)*@@ / } @lines;
+
 		my @show = $kept->($added);
 
 		# In a diff, each line of a hunk starts with its line in the new file (an
@@ -648,7 +654,6 @@ _lfrCodeViewMarker() {
 			push @out, $result . $end;
 		}
 
-		$pane //= $ENV{TMUX_PANE} if $from_less;
 		my $tmux = defined $pane && $action ne 'render';
 		my $line;
 
@@ -738,7 +743,9 @@ _lfrCodeViewMarks() {
 # Echo the lesskey lines of the marks. s marks the text that was selected last
 # in tmux. x clears the marks. In both, the script reloads the view through
 # tmux (R), at the same line. Marks need tmux, so x outside tmux has nothing to
-# clear.
+# clear. In tmux, ~/.tmux.conf runs the script for s, x, and a itself, so less
+# does not leave its screen for the command. These keys are for a tmux with
+# another config.
 _lfrCodeViewMarkKeys() {
 	printf '%s\n' 's noaction \#^Psh "${LFR_CODE_VIEW_MARK}" buffer\r' \
 		'x noaction \#^Psh "${LFR_CODE_VIEW_MARK}" clear\r'

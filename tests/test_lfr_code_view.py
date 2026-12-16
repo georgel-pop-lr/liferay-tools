@@ -1182,6 +1182,24 @@ class MarkerTest(LfrCodeViewTestCase):
 			self.wait_for_events(6))
 		self.assertEqual("next=1\nbuffer=buffer1 100\n0\talpha\n", read(self.shown + ".marks"))
 
+	def test_buffer_from_tmux_reloads_the_pane_that_tmux_gives(self):
+		self.run_mark("render")
+		self.run_mark("buffer", "", "%7", FAKE_BUFFER="alpha", FAKE_SCREEN="line 42")
+
+		self.assertIn("tmux send -t %7 R", self.wait_for_events(6))
+		self.assertIn("0\talpha\n", read(self.shown + ".marks"))
+
+	def test_added_in_a_view_with_no_hunk_does_nothing(self):
+		self.run_mark("render")
+		before = read(self.shown)
+
+		self.run_mark("added", "", "%9")
+		time.sleep(0.3)
+
+		self.assertEqual("next=0\n", read(self.shown + ".marks"))
+		self.assertEqual(before, read(self.shown))
+		self.assertFalse(os.path.exists(self.events_file))
+
 	def test_buffer_of_more_than_one_line_marks_nothing(self):
 		self.run_mark("render")
 		self.run_mark("buffer", FAKE_BUFFER="alpha\nbeta", TMUX_PANE="%9")

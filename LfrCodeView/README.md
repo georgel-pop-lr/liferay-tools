@@ -112,7 +112,10 @@ In tmux the keys of the bottom line are clickable: a click on a key pushes it
 (`back`, `edit`, `quit`, `open file`, `added only`, `search`, `next`, `prev`, `mark`, `clear`). `Esc` also goes
 back to the list. tmux does both while a view of lfrCodeView runs (pane option
 `@lfr_code_view_view`), and only when the bottom line shows the keys: at a
-prompt of less, such as `/` search, `Esc` stays `Esc`. A lesskey binding cannot
+prompt of less, such as `/` search, `Esc` stays `Esc`. In the same way, tmux
+runs the script of the marks for `s`, `x`, and `a`, and for a click on `mark`,
+`clear`, and `added only`. A lesskey command would make less leave its screen
+to run the script, so the shell screen would show for a moment. A lesskey binding cannot
 give `Esc` alone, because the arrow keys also start with `Esc`.
 
 | Where | Toolbar | Keys |
