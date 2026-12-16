@@ -1057,7 +1057,7 @@ class MarkerTest(LfrCodeViewTestCase):
 	def reload(self, *keys):
 		# = shows the line of the jump target (less -P=), and Ng goes back to it after R.
 		return ["tmux send -t %9 =", "tmux capture-pane -p -t %9", "tmux send -t %9 R",
-				"tmux send -t %9 -l 42g", *keys]
+				"tmux send -t %9 -l 42g", "tmux send -t %9 C-l", *keys]
 
 	def wait_for_events(self, count):
 		# less runs the script of s and x, so the script goes on in the background.
@@ -1097,7 +1097,7 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.run_mark("add", "alpha")
 		self.run_mark("clear", TMUX_PANE="%9", FAKE_SCREEN="line 42  (press RETURN)")
 
-		self.assertEqual(self.reload("tmux send -t %9 Escape U"), self.wait_for_events(5))
+		self.assertEqual(self.reload("tmux send -t %9 Escape U"), self.wait_for_events(6))
 		self.assertEqual("next=0\n", read(self.shown + ".marks"))
 
 	def test_buffer_marks_the_selected_text_in_the_pane_of_the_view(self):
@@ -1107,7 +1107,7 @@ class MarkerTest(LfrCodeViewTestCase):
 			["tmux show-buffer"] + self.reload(
 				"tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b",
 				"tmux send -t %9 Enter Escape u"),
-			self.wait_for_events(8))
+			self.wait_for_events(9))
 		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
 
 	def test_buffer_of_more_than_one_line_marks_nothing(self):

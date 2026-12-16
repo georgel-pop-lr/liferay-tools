@@ -582,7 +582,12 @@ _lfrCodeViewMarker() {
 		# the search.
 		system 'tmux', 'send', '-t', $pane, 'R';
 		select undef, undef, undef, 0.2;
-		system 'tmux', 'send', '-t', $pane, '-l', "${line}g" if defined $line;
+		# After the jump less can leave a row of the old screen cut in two, so ^L
+		# draws the screen again.
+		if (defined $line) {
+			system 'tmux', 'send', '-t', $pane, '-l', "${line}g";
+			system 'tmux', 'send', '-t', $pane, 'C-l';
+		}
 
 		if ($action eq 'add' && @words) {
 			my $search = join '|', map { (my $p = $_) =~ s/([][\\.^\$*+?(){}|])/\\$1/g; whole($_, $p, '\b', '\b') } @words;
