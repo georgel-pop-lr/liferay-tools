@@ -164,11 +164,21 @@ _lfrCodeViewLine() {
 }
 
 # Emit one "commit:<sha>\t<label>" picker line per commit, newest first, for the
-# git log arguments given.
+# git log arguments given. The label starts with the number of the commit: the
+# oldest is 1, so the newest shows how many commits there are.
 _lfrCodeViewCommits() {
-	git log --max-count=50 --date=format:'%Y-%m-%d' \
+	local commits
+
+	commits="$(git log --max-count=50 --date=format:'%Y-%m-%d' \
 		--format="commit:%H"$'\t'"${LFR_PICK_COLOR_PATH}%h${LFR_PICK_COLOR_OFF}  ${LFR_PICK_COLOR_STATE}%cd${LFR_PICK_COLOR_OFF}  ${LFR_PICK_COLOR_SUBJECT}%s${LFR_PICK_COLOR_OFF}" \
-		"$@"
+		"$@")"
+	[ -n "${commits}" ] || return 0
+
+	printf '%s\n' "${commits}" | awk -v n="$(printf '%s\n' "${commits}" | grep -c .)" '
+		{
+			i = index($0, "\t")
+			printf "%s%2d  %s\n", substr($0, 1, i), n - NR + 1, substr($0, i + 1)
+		}'
 }
 
 # Echo the path of a lesskey file that rebinds b and the left arrow to "quit with

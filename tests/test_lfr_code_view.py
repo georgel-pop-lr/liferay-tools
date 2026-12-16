@@ -992,6 +992,26 @@ class HeaderTest(LfrCodeViewTestCase):
 		self.assertEqual(path, "".join(rows))
 
 
+class CommitsTest(LfrCodeViewTestCase):
+
+	def test_each_commit_starts_with_its_number_and_the_oldest_is_1(self):
+		for name in ("a", "b", "c"):
+			self.commit({name + ".txt": name}, "Add " + name)
+
+		labels = [
+			strip(line.split("\t", 1)[1])
+			for line in self.bash("_lfrCodeViewCommits").stdout.splitlines()]
+
+		self.assertEqual(
+			[" 3  Add c", " 2  Add b", " 1  Add a"],
+			[label[:4] + label.rsplit("  ", 1)[1] for label in labels])
+
+	def test_no_commit_writes_nothing(self):
+		self.commit({"a.txt": "a"}, "Add a")
+
+		self.assertEqual("", self.bash("_lfrCodeViewCommits HEAD..HEAD").stdout)
+
+
 class MarkerTest(LfrCodeViewTestCase):
 	"""The perl script that colors the marked words of a view."""
 

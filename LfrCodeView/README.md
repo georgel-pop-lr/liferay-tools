@@ -20,10 +20,10 @@ On a ticket branch that is what you want by default:
 $ lfrcv
 view> local   uncommitted         2 file(s), untracked included
       branch  vs upstream/master  4 commit(s) on top of it
-      57a2c45  2026-07-29  LPD-99541 Baseline
-      a41e18c  2026-07-29  LPD-99541 Test the language selector renders localized URLs
-      3d170e7  2026-07-29  LPD-99541 Link the language selector to final localized URLs
-      edd7a01  2026-07-29  LPD-99541 Add a getAlternateURLs overload that keeps the i18n path
+       4  57a2c45  2026-07-29  LPD-99541 Baseline
+       3  a41e18c  2026-07-29  LPD-99541 Test the language selector renders localized URLs
+       2  3d170e7  2026-07-29  LPD-99541 Link the language selector to final localized URLs
+       1  edd7a01  2026-07-29  LPD-99541 Add a getAlternateURLs overload that keeps the i18n path
 ```
 
 At the start, `lfrCodeView` clears the screen and the scrollback of the terminal,
@@ -47,10 +47,11 @@ entry, `fzf` auto-selects it and its diff opens without showing the list:
 | `files search a file` | The file search of the worktree, as `lfrcv -f`. `←` or `Esc` in it comes back to the list. The cursor starts on the row after it. |
 | `local uncommitted` | `git diff HEAD`, then each untracked file as a diff against nothing (`git diff HEAD` cannot see those) |
 | `branch vs <base>` | `git diff <base>...HEAD`: everything the branch adds |
-| `<sha> <date> <subject>` | `git show <sha>` for one commit, 50 listed at most |
+| `<n> <sha> <date> <subject>` | `git show <sha>` for one commit, 50 listed at most |
 
 Rows that do not apply are left out, so on a clean worktree you get just the
-commits.
+commits. Each commit starts with its number. The oldest commit is 1, so the
+number of the newest commit tells how many commits there are.
 
 ### The search input
 
