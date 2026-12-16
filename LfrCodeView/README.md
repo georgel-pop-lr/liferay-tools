@@ -204,9 +204,8 @@ match:
 - If a double-click is hard, select the word with a drag, then press `s` or
   click `mark`. The script marks the text that was selected last in tmux (`tmux
   show-buffer`). Text of more than one line marks nothing, and so does text
-  that is not a whole word of the view, such as a part of a word. `s` and
-  `mark` do not remove a mark: a second `s` on the same word keeps its color.
-- A double-click on a marked word removes its mark. The next new word does
+  that is not a whole word of the view, such as a part of a word.
+- A double-click, `s`, or `mark` on a marked word removes its mark. The next new word does
   not take its color: it gets the next color of the list.
 - `n` goes to the next marked word, and `m` or `N` to the previous one, from
   each of the words.

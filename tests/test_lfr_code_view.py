@@ -1156,23 +1156,26 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.assertEqual(["tmux show-buffer"], read(self.events_file).splitlines())
 		self.assertEqual("next=0\n", read(self.shown + ".marks"))
 
-	def test_a_second_buffer_or_set_keeps_the_mark(self):
+	def test_buffer_on_a_marked_word_removes_its_mark(self):
+		self.run_mark("render")
 		self.run_mark("buffer", FAKE_BUFFER="alpha", TMUX_PANE="%9")
 		self.wait_for_events(5)
-		shown = self.view()
-		os.remove(self.events_file)
 
 		self.run_mark("buffer", FAKE_BUFFER="alpha", TMUX_PANE="%9")
-		self.run_mark("set", "alpha", "%9")
 
-		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
-		self.assertEqual(shown, self.view())
-		self.assertEqual(["tmux show-buffer"], read(self.events_file).splitlines())
+		self.assertEqual("next=1\n", self.wait_for_marks("next=1\n"))
+		self.assertEqual(unfill(read(self.raw)), self.view())
 
-	def test_set_marks_a_new_word(self):
-		self.run_mark("set", "alpha", "%9")
+	def wait_for_marks(self, text):
+		for _ in range(50):
+			if read(self.shown + ".marks") == text:
+				break
 
-		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
+			time.sleep(0.1)
+
+		time.sleep(0.2)
+
+		return read(self.shown + ".marks")
 
 	def test_a_part_of_a_word_marks_nothing(self):
 		self.run_mark("render")

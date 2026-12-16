@@ -45,8 +45,8 @@ _lfrCodeViewHelp() {
 		The editor is VISUAL, then EDITOR, then nano (with -L: no added final
 		newline). less reloads the file after the edit. In tmux, a double-click
 		on a word marks each occurrence in a color, and the marks of the words
-		before stay. Or select a word, then press s (or click mark). s does not
-		remove a mark, so a second s keeps the color. A double-click on a marked word removes its mark, and x
+		before stay. Or select a word, then press s (or click mark). A
+		double-click or s on a marked word removes its mark, and x
 		clears all the marks. n goes to the next marked word, m or N to the
 		previous one. p goes to a percent, such as 50p.
 
@@ -426,7 +426,7 @@ _lfrCodeViewDiffEdit() {
 
 # Echo the path of a perl script that colors the marked words of a view. Its
 # arguments are the raw view, the view that less shows, the file of the marks,
-# and an action: render, add WORD PANE, set WORD PANE, buffer, or clear. Each line of the marks file
+# and an action: render, add WORD PANE, buffer, added, or clear. Each line of the marks file
 # is a color index, a tab, and a word, after a first line next=N. add marks the
 # word, or removes the mark of a marked word, so a second double-click on a word
 # takes its color away. The first word gets white, and each next word gets the next color of the list (N), also
@@ -458,13 +458,8 @@ _lfrCodeViewMarker() {
 			$word =~ s/^\s+|\s+$//g;
 			exit 0 if $word =~ /\n/;
 			$pane = $ENV{TMUX_PANE};
-			$action = 'set';
+			$action = 'add';
 		}
-
-		# set is add for a word that has no mark yet. It does not remove a mark, so
-		# a second s on the same selection keeps the color of the word.
-		my $only = $action eq 'set';
-		$action = 'add' if $only;
 		my @colors = (
 			"\e[30;107m", "\e[30;43m", "\e[30;42m", "\e[30;46m", "\e[30;45m", "\e[97;41m", "\e[97;44m",
 			"\e[30;48;5;208m", "\e[30;48;5;213m", "\e[30;48;5;154m", "\e[30;48;5;117m", "\e[97;48;5;93m",
@@ -493,7 +488,6 @@ _lfrCodeViewMarker() {
 		if ($action eq 'add') {
 			exit 0 if !defined $word || $word !~ /\S/;
 			if (exists $index{$word}) {
-				exit 0 if $only;
 				delete $index{$word};
 			}
 			else {
