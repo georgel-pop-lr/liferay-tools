@@ -522,41 +522,6 @@ _lfrCodeViewMarker() {
 
 		my @words = sort { $index{$a} <=> $index{$b} } keys %index;
 
-		# less keeps the byte position of the top line when it reloads the view (R).
-		# The marks add color codes, so the same byte is then on another line. So
-		# the script reads the line of the jump target first: = shows "line N"
-		# (less -P=), and after R, Ng goes back to that line.
-		$pane //= $ENV{TMUX_PANE} if $from_less;
-		my $tmux = defined $pane && $action ne 'render';
-		my $line;
-
-		if ($tmux) {
-			# less runs the script of s and x, and waits for it before it reads the
-			# keys. So the script goes on in the background.
-			if ($from_less) {
-				defined(my $pid = fork) or die "fork: $!\n";
-				exit 0 if $pid;
-				open STDIN, '<', '/dev/null';
-				open STDOUT, '>', '/dev/null';
-				open STDERR, '>', '/dev/null';
-				select undef, undef, undef, 0.1;
-			}
-			system 'tmux', 'send', '-t', $pane, '=';
-			select undef, undef, undef, 0.2;
-			if (open my $rows, '-|', 'tmux', 'capture-pane', '-p', '-t', $pane) {
-				while (<$rows>) {
-					$line = $1 if /^line (\d+)\b/;
-				}
-				close $rows;
-			}
-		}
-
-		open my $out, '>', $marks or die "$marks: $!\n";
-		print $out "next=$next\n";
-		print $out "added=1\n" if $added;
-		print $out "$index{$_}\t$_\n" for @words;
-		close $out;
-
 		sub whole {
 			my ($w, $p, $left, $right) = @_;
 			return ($w =~ /^\w/ ? $left : '') . $p . ($w =~ /\w$/ ? $right : '');
@@ -589,6 +554,72 @@ _lfrCodeViewMarker() {
 		};
 		my @show = $kept->($added);
 
+		# less keeps the byte position of the top line when it reloads the view (R).
+		# So each line of the view has the same length with or without marks: a
+		# filler code (ESC [ 0...0 m) at the end of the line gives the bytes that
+		# the marks of the line do not use. Then R alone keeps the place. A line
+		# whose marks need more bytes than the filler has (a full line) moves the
+		# text after it.
+		my $filler = 96;
+		my ($all, $full);
+		$all = join '|', map { whole($_, quotemeta $_, '(?<!\w)', '(?!\w)') } sort { length $b <=> length $a } @words if @words;
+		my @out;
+		for my $line (@lines[@show]) {
+			my $end = $line =~ s/\n\z// ? "\n" : '';
+			my ($state, $result) = ('', '');
+			for my $part (split /(\e\[[0-9;]*m)/, $line) {
+				if ($part =~ /^\e\[([0-9;]*)m$/) {
+					my $codes = $1;
+					$state = $codes =~ /^0?$/ ? '' : $codes =~ /^0;/ ? $part : $state . $part;
+				}
+				elsif ($all) {
+					$part =~ s/($all)/$colors[$index{$1} % @colors] . $1 . "\e[0m" . $state/ge;
+				}
+				$result .= $part;
+			}
+			my $left = $filler - (length($result) - length($line));
+			if ($left == 0) {
+			}
+			elsif ($left >= 4) {
+				$result .= "\e[" . ('0' x ($left - 3)) . 'm';
+			}
+			else {
+				$full = 1;
+			}
+			push @out, $result . $end;
+		}
+
+		$pane //= $ENV{TMUX_PANE} if $from_less;
+		my $tmux = defined $pane && $action ne 'render';
+		my $line;
+
+		if ($tmux) {
+			# less runs the script of s, x, and a, and waits for it before it reads
+			# the keys. So the script goes on in the background.
+			if ($from_less) {
+				defined(my $pid = fork) or die "fork: $!\n";
+				exit 0 if $pid;
+				open STDIN, '<', '/dev/null';
+				open STDOUT, '>', '/dev/null';
+				open STDERR, '>', '/dev/null';
+				select undef, undef, undef, 0.1;
+			}
+
+			# a changes the lines, and a full line moves the text. Then the script
+			# reads the line of the jump target first: = shows "line N" (less -P=),
+			# and after R, Ng goes back to that line.
+			if ($action eq 'added' || $full) {
+				system 'tmux', 'send', '-t', $pane, '=';
+				select undef, undef, undef, 0.2;
+				if (open my $rows, '-|', 'tmux', 'capture-pane', '-p', '-t', $pane) {
+					while (<$rows>) {
+						$line = $1 if /^line (\d+)\b/;
+					}
+					close $rows;
+				}
+			}
+		}
+
 		# a changes the lines of the view: the line N of before is the first line
 		# of now at the same raw line or after it.
 		if ($action eq 'added' && defined $line) {
@@ -598,31 +629,14 @@ _lfrCodeViewMarker() {
 			$line = $now + 1;
 		}
 
-		@lines = @lines[@show];
+		open my $out, '>', $marks or die "$marks: $!\n";
+		print $out "next=$next\n";
+		print $out "added=1\n" if $added;
+		print $out "$index{$_}\t$_\n" for @words;
+		close $out;
+
 		open my $dst, '>', $shown or die "$shown: $!\n";
-
-		if (@words) {
-			my $all = join '|', map { whole($_, quotemeta $_, '(?<!\w)', '(?!\w)') } sort { length $b <=> length $a } @words;
-
-			for my $line (@lines) {
-				my ($state, $result) = ('', '');
-				for my $part (split /(\e\[[0-9;]*m)/, $line) {
-					if ($part =~ /^\e\[([0-9;]*)m$/) {
-						my $codes = $1;
-						$state = $codes =~ /^0?$/ ? '' : $codes =~ /^0;/ ? $part : $state . $part;
-					}
-					else {
-						$part =~ s/($all)/$colors[$index{$1} % @colors] . $1 . "\e[0m" . $state/ge;
-					}
-					$result .= $part;
-				}
-				print $dst $result;
-			}
-		}
-		else {
-			print $dst @lines;
-		}
-
+		print $dst @out;
 		close $dst;
 
 		exit 0 if !$tmux;

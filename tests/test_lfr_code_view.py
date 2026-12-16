@@ -91,6 +91,8 @@ if [ "${1}" = "--version" ]; then
 	exit 0
 fi
 [ -n "${FAKE_EVENTS}" ] && echo less >>"${FAKE_EVENTS}"
+# The view has a filler code at the end of each line (see unfill in the tests).
+unfill() { perl -pe 's/\\e\\[0+m$//'; }
 {
 	printf 'ARG %s\\n' "$@"
 	printf 'LESSKEYIN %s\\n' "${LESSKEYIN}"
@@ -103,15 +105,15 @@ fi
 	printf 'DIFF %s\\n' "${LFR_CODE_VIEW_DIFF}"
 	for last; do :; done
 	[ -f "${last}" ] && printf 'DIFFLINES %s\\n' "$(wc -l <"${last}")"
-	[ -f "${last}" ] && cp "${last}" "${FAKE_LESS_LOG}.file"
+	[ -f "${last}" ] && unfill <"${last}" >"${FAKE_LESS_LOG}.file"
 	if [ -n "${FAKE_LESS_MARK}" ]; then
 		sh "${LFR_CODE_VIEW_MARK}" add "${FAKE_LESS_MARK}"
-		cp "${last}" "${FAKE_LESS_LOG}.marked"
+		unfill <"${last}" >"${FAKE_LESS_LOG}.marked"
 	fi
 	if [ -n "${FAKE_LESS_EDIT}" ]; then
 		printf '%s\n' "${FAKE_LESS_EDIT}" >>"${LFR_CODE_VIEW_PATH}"
 		sh "${LFR_CODE_VIEW_RENDER}"
-		cp "${last}" "${FAKE_LESS_LOG}.edited"
+		unfill <"${last}" >"${FAKE_LESS_LOG}.edited"
 	fi
 } >"${FAKE_LESS_LOG}"
 exit "${FAKE_LESS_EXIT:-0}"
@@ -131,6 +133,10 @@ echo "$@" >"${FAKE_EDITOR_LOG}"
 """
 
 ESC = "\033"
+
+
+def unfill(text):
+	return re.sub("\033\\[0+m$", "", text, flags=re.M)
 
 
 def write(path, text=""):
@@ -1004,7 +1010,12 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.assertEqual(0, result.returncode, result.stderr)
 
 		# With s and x, the script writes the view in the background.
-		return read(self.shown) if os.path.exists(self.shown) else None
+		return self.view() if os.path.exists(self.shown) else None
+
+	def view(self):
+		# Each line of the view ends with a filler code (ESC [ 0...0 m), so the
+		# marks do not change the length of the line.
+		return unfill(read(self.shown))
 
 	def test_render_with_no_marks_copies_the_view(self):
 		self.assertEqual(read(self.raw), self.run_mark("render"))
@@ -1056,6 +1067,10 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.assertEqual("next=0\n", read(self.shown + ".marks"))
 
 	def reload(self, *keys):
+		# The lines keep their length (the filler), so R alone keeps the place.
+		return ["tmux send -t %9 R", *keys]
+
+	def jump(self, *keys):
 		# = shows the line of the jump target (less -P=), and Ng goes back to it after R.
 		return ["tmux send -t %9 =", "tmux capture-pane -p -t %9", "tmux send -t %9 R",
 				"tmux send -t %9 -l 42g", "tmux send -t %9 C-l", *keys]
@@ -1089,16 +1104,39 @@ class MarkerTest(LfrCodeViewTestCase):
 			read(self.events_file).splitlines())
 
 	def test_with_no_line_on_the_screen_the_reload_does_not_move(self):
+		self.write_full_line()
 		self.run_mark("add", "alpha", "%9")
 
 		self.assertNotIn("tmux send -t %9 -l 42g", read(self.events_file).splitlines())
 		self.assertEqual("tmux send -t %9 R", read(self.events_file).splitlines()[2])
 
+	def write_full_line(self):
+		# Each alpha takes about 20 bytes of the filler of its line.
+		write(self.raw, "x\n" + "alpha " * 10 + "\n")
+
+	def test_a_full_line_makes_the_reload_go_back_to_the_line(self):
+		self.write_full_line()
+		self.run_mark("add", "alpha", "%9", FAKE_SCREEN="line 42  (press RETURN)")
+
+		self.assertEqual(self.jump(
+			"tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b",
+			"tmux send -t %9 Enter Escape u"), read(self.events_file).splitlines())
+
+	def test_each_line_keeps_its_length_with_marks(self):
+		self.run_mark("render")
+		before = [len(line) for line in read(self.shown).splitlines()]
+
+		self.run_mark("add", "alpha")
+		self.run_mark("add", "beta")
+
+		self.assertEqual(before, [len(line) for line in read(self.shown).splitlines()])
+		self.assertNotEqual(unfill(read(self.shown)), read(self.raw))
+
 	def test_clear_in_tmux_reloads_less_at_the_same_line(self):
 		self.run_mark("add", "alpha")
 		self.run_mark("clear", TMUX_PANE="%9", FAKE_SCREEN="line 42  (press RETURN)")
 
-		self.assertEqual(self.reload("tmux send -t %9 Escape U"), self.wait_for_events(6))
+		self.assertEqual(self.reload("tmux send -t %9 Escape U"), self.wait_for_events(2))
 		self.assertEqual("next=0\n", read(self.shown + ".marks"))
 
 	def test_buffer_marks_the_selected_text_in_the_pane_of_the_view(self):
@@ -1108,7 +1146,7 @@ class MarkerTest(LfrCodeViewTestCase):
 			["tmux show-buffer"] + self.reload(
 				"tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b",
 				"tmux send -t %9 Enter Escape u"),
-			self.wait_for_events(9))
+			self.wait_for_events(5))
 		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
 
 	def test_buffer_of_more_than_one_line_marks_nothing(self):
@@ -1120,15 +1158,15 @@ class MarkerTest(LfrCodeViewTestCase):
 
 	def test_a_second_buffer_or_set_keeps_the_mark(self):
 		self.run_mark("buffer", FAKE_BUFFER="alpha", TMUX_PANE="%9")
-		self.wait_for_events(7)
-		shown = read(self.shown)
+		self.wait_for_events(5)
+		shown = self.view()
 		os.remove(self.events_file)
 
 		self.run_mark("buffer", FAKE_BUFFER="alpha", TMUX_PANE="%9")
 		self.run_mark("set", "alpha", "%9")
 
 		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
-		self.assertEqual(shown, read(self.shown))
+		self.assertEqual(shown, self.view())
 		self.assertEqual(["tmux show-buffer"], read(self.events_file).splitlines())
 
 	def test_set_marks_a_new_word(self):
@@ -1177,8 +1215,8 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.run_mark("render")
 
 		self.assertEqual("next=1\nadded=1\n0\tkept\n", read(self.shown + ".marks"))
-		self.assertIn(" " + ESC + "[30;107mkept" + ESC + "[0m\n", read(self.shown))
-		self.assertNotIn("gone", read(self.shown))
+		self.assertIn(" " + ESC + "[30;107mkept" + ESC + "[0m\n", self.view())
+		self.assertNotIn("gone", self.view())
 
 	def test_added_in_tmux_reloads_less_at_the_same_raw_line(self):
 		self.write_diff()
@@ -1225,7 +1263,7 @@ class MarkerTest(LfrCodeViewTestCase):
 
 		time.sleep(0.2)
 
-		return read(self.shown)
+		return self.view()
 
 	def test_render_and_clear_do_not_call_tmux(self):
 		self.run_mark("add", "alpha")

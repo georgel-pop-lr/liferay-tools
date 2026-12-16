@@ -218,9 +218,12 @@ So the script of `_lfrCodeViewMarker` (perl) writes the marks into a copy of
 the view, and less reloads it (`R`). After `R` the script searches all the
 marked words (`/`, `^K`), so `n` and `p` work, and `ESC u` hides the search
 color, which would cover the marks. less keeps the byte position of the top
-line on `R`, and the color codes move the text. So before `R` the script types
-`=`, which shows `line N` (less `-P=line %lj`), and after `R` it goes back to
-line N, and `^L` draws the screen again. So the view stays at the same place. While a view runs, the pane option
+line on `R`. So each line of the view ends with an invisible filler code
+(`ESC [0...0m`, 96 bytes), and the marks of a line use bytes of its filler.
+The lines keep their length, and `R` alone keeps the place, with no jump. If
+the marks of a line need more bytes than its filler has, or after `a`, the
+script types `=` before `R`. `=` shows `line N` (less `-P=line %lj`). After
+`R` the script goes back to line N, and `^L` draws the screen again. While a view runs, the pane option
 `@lfr_code_view_mark` gives tmux the path of the script.
 
 In another less, such as `man`, a double-click searches the word as plain text
