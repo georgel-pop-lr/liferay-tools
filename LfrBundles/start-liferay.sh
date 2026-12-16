@@ -125,6 +125,9 @@ CLEAR_SCREEN="${CLEAR_SCREEN:-1}"
 BUNDLE=""
 JDK_OVERRIDE=""
 DB_DOCKER=""
+SKIP_MEMORY_CHECK=0
+MIN_AVAILABLE_MEM_GB="${MIN_AVAILABLE_MEM_GB:-8}"
+HEAP_DUMP_DIR="${HEAP_DUMP_DIR:-$HOME/liferay/heapdumps}"
 
 # Manual two-pass parser so we can consume --jdk's value.
 args=("$@")
@@ -156,6 +159,9 @@ while [ $i -lt ${#args[@]} ]; do
 			;;
 		--yes|-y)
 			ASSUME_YES=1
+			;;
+		--skip-memory-check)
+			SKIP_MEMORY_CHECK=1
 			;;
 		--db-docker|-dbd)
 			i=$((i + 1))
@@ -328,6 +334,46 @@ for _pid in $(pgrep -f -- '-Dcatalina.base=' 2>/dev/null); do
 	esac
 done
 unset _bundle_real _pid _base
+
+# Refuse a start when the machine has too little memory left for one more bundle,
+# and say why: the free RAM and swap, and the bundles that run now, so the caller
+# can stop one that nothing needs. A bundle takes about 4 GB (a 2.5 GB heap, the
+# metaspace, and the Elasticsearch sidecar). Set MIN_AVAILABLE_MEM_GB in
+# start-liferay.conf, or pass --skip-memory-check. Set on 2026-12-16, after a
+# bundle filled its heap while 14 GB of swap was in use.
+# The tests set _LFR_MEMINFO to a fake file.
+_mem_kb() { sed -n "s/^$1: *\([0-9]*\) kB/\1/p" "${_LFR_MEMINFO:-/proc/meminfo}"; }
+_mem_gb() { LC_ALL=C awk -v k="$1" 'BEGIN { printf "%.1f", k / 1048576 }'; }
+MEM_AVAILABLE_GB="$(_mem_gb "$(_mem_kb MemAvailable)")"
+MEM_SWAP_FREE_GB="$(_mem_gb "$(_mem_kb SwapFree)")"
+MEM_SWAP_TOTAL_GB="$(_mem_gb "$(_mem_kb SwapTotal)")"
+if [ "$SKIP_MEMORY_CHECK" != 1 ] &&
+	LC_ALL=C awk -v a="$MEM_AVAILABLE_GB" -v m="$MIN_AVAILABLE_MEM_GB" 'BEGIN { exit !(a < m) }'; then
+	echo "Not started: only $MEM_AVAILABLE_GB GB of RAM is available, and a start needs $MIN_AVAILABLE_MEM_GB GB." >&2
+	echo "Swap: $MEM_SWAP_FREE_GB GB free of $MEM_SWAP_TOTAL_GB GB." >&2
+	echo "The bundles that run now:" >&2
+	_any=0
+	for _pid in $(pgrep -f -- '-Dcatalina.base=' 2>/dev/null); do
+		_base="$(tr '\0' '\n' <"/proc/$_pid/cmdline" 2>/dev/null |
+			sed -n 's/^-Dcatalina\.base=//p' | head -1)"
+		[ -n "$_base" ] || continue
+		printf '  PID %s, %s GB, up %s: %s\n' "$_pid" \
+			"$(_mem_gb "$(ps -o rss= -p "$_pid" | tr -d ' ')")" \
+			"$(ps -o etime= -p "$_pid" | tr -d ' ')" "$(dirname -- "$_base")" >&2
+		_any=1
+	done
+	[ "$_any" = 1 ] || echo "  none: other processes use the memory" >&2
+	echo "Nothing was changed. Stop a bundle that nothing needs, or pass --skip-memory-check." >&2
+	exit 1
+fi
+unset _any _pid _base
+
+# Write a heap dump to one folder, with the PID in its name. A relative
+# HeapDumpPath (as in an old CATALINA_OPTS) puts a dump of 4 GB in the folder of
+# the caller, often a repo root, and each new dump overwrites the last one. The
+# last flag wins, and setenv.sh does not set these flags. Set on 2026-12-16.
+mkdir -p -- "$HEAP_DUMP_DIR"
+export CATALINA_OPTS="${CATALINA_OPTS:-} -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=${HEAP_DUMP_DIR%/}/"
 
 # When a bundle carries more than one tomcat (an upgrade often leaves the old
 # version beside the new one), offer to delete the version(s) you did not pick,
@@ -1423,6 +1469,8 @@ echo "Starting Liferay (Ctrl+C to stop; then press f to force-kill if it hangs).
 echo "  Editor / portal: http://${LAN_IP:-localhost}:$HTTP_PORT/ (reachable from this machine and other devices on the network)"
 echo "  Logs           : $TOMCAT_DIR/logs/catalina.out"
 echo "  JDK            : $JDK_PATH $JDK_SOURCE"
+echo "  Memory         : $MEM_AVAILABLE_GB GB RAM and $MEM_SWAP_FREE_GB GB swap free before this start (a bundle takes about 4 GB)"
+echo "  Heap dumps     : $HEAP_DUMP_DIR"
 if [ "$TEST" = 1 ] && [ -n "$ARQUILLIAN_PORT" ]; then
 	echo "  Arquillian     : port $ARQUILLIAN_PORT (binds late in boot; run testIntegration with -Dliferay.arquillian.port=$ARQUILLIAN_PORT)"
 fi

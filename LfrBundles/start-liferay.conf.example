@@ -34,3 +34,10 @@ CLEAR_SCREEN=1
 # to attach before startup continues; "n" (the default) starts without waiting.
 # The --suspend flag forces "y" for a single run.
 JPDA_SUSPEND="n"
+
+# A start is refused when less RAM than this (in GB) is available. The default is
+# 8. Pass --skip-memory-check to start anyway.
+#MIN_AVAILABLE_MEM_GB=8
+
+# The folder of the heap dumps of each bundle. The default is ~/liferay/heapdumps.
+#HEAP_DUMP_DIR="$HOME/liferay/heapdumps"

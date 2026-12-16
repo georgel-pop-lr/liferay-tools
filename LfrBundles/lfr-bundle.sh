@@ -715,6 +715,9 @@ lfrBundles() {
 			                      against the live bundle
 			  -nc, --no-clear     leave the terminal as it is; by default it is
 			                      wiped at launch so only this boot's log is there
+			  --skip-memory-check start also when less than MIN_AVAILABLE_MEM_GB
+			                      (default 8) of RAM is available; without it the
+			                      launcher refuses and lists the running bundles
 		EOF
 		return 0
 		;;

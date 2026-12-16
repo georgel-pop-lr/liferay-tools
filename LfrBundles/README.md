@@ -280,7 +280,7 @@ Start flags are passed through to `start-liferay.sh` when a stopped bundle is
 started, and ignored when a running bundle is stopped. Each has a short alias:
 `-c` (`--clean`), `-cc` (`--clean-cache`), `-d` (`--debug`), `-s` (`--suspend`),
 `-t` (`--test`), `-y` (`--yes`), `-nc` (`--no-clear`), `-j` (`--jdk <path>`),
-and `-dbd` (`--db-docker <container>`). Do not forward `--pick`/`-p`: it opens the
+and `-dbd` (`--db-docker <container>`). `--skip-memory-check` has no short alias. Do not forward `--pick`/`-p`: it opens the
 launcher's own second picker, whose choice replaces the bundle you just
 toggled. Stopping sends `SIGTERM` for a clean JVM shutdown, waits up to 10s,
 then `SIGKILL`s anything still alive. The picker lists the launchable Tomcat
@@ -491,6 +491,12 @@ directly (and skip the prompt), pass `--db-docker <container>`:
 ```bash
 lfrBundles <name> -c -dbd pg-db
 ```
+
+### Memory check and heap dumps
+
+The launcher refuses a start when less than `MIN_AVAILABLE_MEM_GB` (default 8) GB of RAM is available. It prints the free RAM and swap and the bundles that run now, and it changes nothing. Pass `--skip-memory-check` to start anyway. A start prints the free RAM and swap on its `Memory` line.
+
+Each bundle writes a heap dump on an `OutOfMemoryError` to `HEAP_DUMP_DIR` (default `~/liferay/heapdumps`), as `java_pid<pid>.hprof`. A relative `HeapDumpPath` in an old `CATALINA_OPTS` put a 4 GB dump in the folder of the caller, often a repo root. Set both in `start-liferay.conf`.
 
 ### A clean terminal for each launch (`--no-clear`)
 
