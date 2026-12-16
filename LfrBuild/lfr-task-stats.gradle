@@ -1,0 +1,83 @@
+// Managed by lfrTools (LfrBuild/lfr-task-stats.gradle). Installed into
+// <repo>/.gradle/init.d by _lfrTaskStatsInstall. Do not edit the copy.
+//
+// The hook does nothing if LFR_TASK_STATS_FILE is not set. If it is set, each
+// Gradle run adds one line to that file:
+//
+// <tasks of the run> total=<n> from-cache=<n> up-to-date=<n> executed=<n>
+// no-source=<n> skipped=<n> failed=<n> | <name> <count> <seconds>s, ...
+//
+// The list after "|" has the 10 task names with the most executed time. The
+// seconds are the sum of the task times, so with parallel workers the sum is
+// more than the time on the clock.
+//
+// A failure here never fails the build.
+
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+def lfrStatsFile = System.getenv('LFR_TASK_STATS_FILE')
+
+if (lfrStatsFile) {
+	def lfrOutcomes = new ConcurrentHashMap<String, AtomicLong>()
+	def lfrStarts = new ConcurrentHashMap<String, Long>()
+	def lfrExecutedCounts = new ConcurrentHashMap<String, AtomicLong>()
+	def lfrExecutedMillis = new ConcurrentHashMap<String, AtomicLong>()
+
+	def lfrAdd = { Map map, String key, long value ->
+		map.computeIfAbsent(key, { new AtomicLong() }).addAndGet(value)
+	}
+
+	gradle.taskGraph.beforeTask { task ->
+		lfrStarts[task.path] = System.currentTimeMillis()
+	}
+
+	gradle.taskGraph.afterTask { task, state ->
+		try {
+			String outcome = 'executed'
+
+			if (state.failure != null) {
+				outcome = 'failed'
+			}
+			else if (state.skipped) {
+				outcome = (state.skipMessage ?: 'skipped').toLowerCase()
+			}
+
+			lfrAdd(lfrOutcomes, outcome, 1)
+
+			if (outcome == 'executed') {
+				Long start = lfrStarts[task.path]
+
+				lfrAdd(lfrExecutedCounts, task.name, 1)
+
+				if (start != null) {
+					lfrAdd(lfrExecutedMillis, task.name, System.currentTimeMillis() - start)
+				}
+			}
+		}
+		catch (Exception e) {
+			task.logger.warn('lfr-task-stats: ' + e)
+		}
+	}
+
+	gradle.buildFinished {
+		try {
+			def keys = ['from-cache', 'up-to-date', 'executed', 'no-source', 'skipped', 'failed']
+
+			long total = lfrOutcomes.values().sum { it.get() } ?: 0
+
+			def counts = keys.collect { key -> "${key}=${lfrOutcomes[key]?.get() ?: 0}" }
+
+			def top = lfrExecutedMillis.entrySet().sort { -it.value.get() }.take(10).collect { entry ->
+				"${entry.key} ${lfrExecutedCounts[entry.key]?.get() ?: 0} ${Math.round(entry.value.get() / 1000.0)}s"
+			}
+
+			def tasks = gradle.startParameter.taskNames.join(' ') ?: '(default)'
+
+			new File(lfrStatsFile) << "${tasks} total=${total} ${counts.join(' ')} | ${top.join(', ')}\n"
+		}
+		catch (Exception e) {
+			logger.warn('lfr-task-stats: ' + e)
+		}
+	}
+}

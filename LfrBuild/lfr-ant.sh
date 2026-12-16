@@ -347,11 +347,14 @@ lfrAntAll() {
 				"$(date '+%F %T')" "${PWD}" "$(git log -1 --format='%h %s' 2>/dev/null)" \
 				"${mine:-unresolved}" "${antargs[*]:+ ${antargs[*]}}"
 			start=${SECONDS}
+			_lfrTaskStatsInstall
+			export LFR_TASK_STATS_FILE="${log%.log}.tasks"
 			_lfrAntStampBuild "${mine}" ant all "${antargs[@]}" 2>&1
 			rc=$?
 			took=$((SECONDS - start))
 			printf '\nEnd    : %s (exit %s)\nTook   : %dm %02ds\n' "$(date '+%F %T')" "${rc}" \
 				$((took / 60)) $((took % 60))
+			_lfrTaskStatsSummary "${LFR_TASK_STATS_FILE}"
 			exit "${rc}"
 		} | tee "${log}"
 		rc=${PIPESTATUS[0]}
@@ -544,6 +547,73 @@ _lfrAntFailureSummary() {
 			command grep -vE '^\* Try:|^--$|^[[:space:]]*$' | head -40
 		echo "  Full log: ${log}"
 	} >&2
+}
+
+# The Gradle hook that counts the task outcomes of each Gradle run. It writes
+# only when LFR_TASK_STATS_FILE is set, so other builds do not change.
+_LFR_TASK_STATS_GRADLE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lfr-task-stats.gradle"
+
+# Copy the hook into <repo>/.gradle/init.d of the repo in $1 (default: the
+# current repo), if the copy is not the same.
+_lfrTaskStatsInstall() {
+	local repo="${1-}"
+
+	if [ -z "${repo}" ]; then
+		repo="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
+	fi
+
+	local init="${repo}/.gradle/init.d/lfr-task-stats.gradle"
+
+	if ! cmp -s "${_LFR_TASK_STATS_GRADLE}" "${init}"; then
+		mkdir -p "${repo}/.gradle/init.d" && cp "${_LFR_TASK_STATS_GRADLE}" "${init}" || return 1
+	fi
+}
+
+# Print the totals of the stats file in $1: the count of each outcome, the
+# cache hit rate, and the task names with the most executed time.
+_lfrTaskStatsSummary() {
+	local file="$1"
+
+	if [ ! -s "${file}" ]; then
+		echo "Tasks  : no task stats (the Gradle hook wrote nothing)"
+
+		return
+	fi
+
+	awk '
+		{
+			split($0, parts, " \\| ")
+			n = split(parts[1], words, " ")
+			for (i = 1; i <= n; i++) {
+				if (split(words[i], kv, "=") == 2 && kv[2] ~ /^[0-9]+$/) {
+					sum[kv[1]] += kv[2]
+				}
+			}
+			m = split(parts[2], tops, ", ")
+			for (i = 1; i <= m; i++) {
+				if (split(tops[i], t, " ") == 3) {
+					count[t[1]] += t[2]
+					secs[t[1]] += t[3] + 0
+				}
+			}
+		}
+		END {
+			hits = sum["from-cache"]
+			ran = hits + sum["executed"]
+			printf "Tasks  : %d runs of Gradle, %d tasks\n", NR, sum["total"]
+			printf "  from-cache %d, up-to-date %d, executed %d, no-source %d, skipped %d, failed %d\n", \
+				hits, sum["up-to-date"], sum["executed"], sum["no-source"], sum["skipped"], sum["failed"]
+			if (ran > 0) {
+				printf "  cache hits: %d of %d tasks that were not up to date (%d%%)\n", hits, ran, hits * 100 / ran
+			}
+			print "  executed time by task name (sum of the workers):"
+			cmd = "sort -k4 -n -r | head -10"
+			for (name in secs) {
+				printf "    %-28s %5d tasks %6d s\n", name, count[name], secs[name] | cmd
+			}
+			close(cmd)
+		}
+	' "${file}"
 }
 
 # The stamp that lfrWorktree reads before it copies a bundle. It says which commit the

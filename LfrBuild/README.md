@@ -59,7 +59,15 @@ lines of the log (yarn, javac, the Gradle "What went wrong" block, and `BUILD
 FAILED`) and the log path, since ant prints only the Gradle summary of a failed
 task. The precheck writes its Gradle output to
 `LfrBuild/logs/<worktree>/<worktree>_precheck_<YYYYmmdd-HHMMSS>.log` in the same
-folder. Logs older than 30 days are deleted. Git ignores `LfrBuild/logs/`. The
+folder.
+
+At the bottom of the log, `lfrAntAll` also prints a summary of the Gradle tasks:
+the count of each outcome (`from-cache`, `up-to-date`, `executed`, `no-source`,
+`skipped`, `failed`), the cache hit rate, and the 10 task names with the most
+executed time. The Gradle hook `lfr-task-stats.gradle`, copied into
+`<repo>/.gradle/init.d`, writes one line for each Gradle run to
+`<log>.tasks`. The hook writes only when `LFR_TASK_STATS_FILE` is set, so other
+builds do not change. Logs older than 30 days are deleted. Git ignores `LfrBuild/logs/`. The
 path comes from `_lfrLogFile` in `LfrCommon/lfr-log.sh`, which the other logged
 commands use too.
 
