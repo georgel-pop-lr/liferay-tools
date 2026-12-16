@@ -18,7 +18,7 @@ script runs in a subshell and its `cd` would not reach your interactive shell.
 | File | Purpose |
 |---|---|
 | `lfr-repo.sh` | Defines the `lfrRepos` switcher and its tab-completion. |
-| `lfr-worktree.sh` | Defines the `lfrWorktree` creator, `lfrWorktreePull` for the worktree of a pull, the `lfrWorktreeRename` renamer, the `lfrWorktreeRemove` remover, `lfrWorktreeCopyBundle` for giving an existing worktree a built bundle, `lfrWorktreeIdeaClean` for IntelliJ leftovers, and `lfrWorktreeIdeaInit` for giving a worktree an IntelliJ project. |
+| `lfr-worktree.sh` | Defines the `lfrWorktree` creator, `lfrWorktreePull` for the worktree of a pull, the `lfrWorktreeRename` renamer, the `lfrWorktreeRemove` remover, `lfrWorktreeCopyBundle` for giving an existing worktree a built bundle, `lfrWorktreeIdeaClean` for IntelliJ leftovers, `lfrWorktreeIdeaGradleStop` for the Gradle daemons of a closed IntelliJ, and `lfrWorktreeIdeaInit` for giving a worktree an IntelliJ project. |
 
 The repo list, picker, and per-user config live in the shared module
 `../LfrCommon/lfr-repo-list.sh` (config in `../LfrCommon/repos.local.conf`),
@@ -487,6 +487,30 @@ when its name is master-like (`portal-master*`), when any
 drop carries no `FORCE`, so a connection opened in between fails it. A kept
 bundle keeps its database with it, and `--keep-database` keeps the database
 alone.
+
+### `lfrWorktreeIdeaGradleStop`: stop the Gradle daemons of a closed IntelliJ
+
+When IntelliJ opens a worktree, it asks the Gradle Tooling API for the model of
+`modules/settings.gradle`. The Tooling API starts the daemon on the Java of the
+caller, which is the JetBrains Runtime of the IDE (`<idea>/jbr/bin/java`). The
+daemon stays for its 3 hour idle timeout after the IDE closes, with 512 MB, and
+a new one comes each time the IDE opens. On 2026-12-16 there were 8 of them in
+one day, and their DEBUG logs used 1.2 GB of `~/.gradle/daemon/7.3.3`.
+
+The command stops (SIGTERM) each Gradle daemon whose Java is under the `jbr/`
+of an IntelliJ install. It does nothing while IntelliJ runs, because the IDE
+can still use its daemon. A build daemon (another Java) and an Android Studio
+daemon never match.
+
+| Invocation | Behavior |
+|---|---|
+| `lfrWorktreeIdeaGradleStop` | Stop those daemons, if IntelliJ is not running. |
+| `lfrWorktreeIdeaGradleStop --dry` | List them as `<pid> <java> Gradle <version>`. Stops nothing. |
+| `lfrWorktreeIdeaGradleStop --install` | Write and start the systemd user timer `lfr-idea-gradle-stop.timer`, which runs the command each 10 minutes. |
+| `lfrWorktreeIdeaGradleStop --uninstall` | Remove that timer. |
+
+The timer is the fix: a wrapper of the IntelliJ launcher does not work, because
+the launcher gives the request to a running IDE and exits at once.
 
 ### `lfrWorktreeIdeaClean`: forget worktree projects that are gone
 

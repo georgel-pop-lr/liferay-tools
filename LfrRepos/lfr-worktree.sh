@@ -2006,6 +2006,142 @@ lfrWorktreeIdeaClean() {
 	done
 }
 
+# The Gradle daemons that an IntelliJ started with its own JetBrains Runtime. Echoes
+# "<pid> <java> Gradle <version>" for each one.
+#
+# On start, IntelliJ (the liferay-intellij-plugin, probably) asks the Gradle Tooling API
+# for the model of modules/settings.gradle. The Tooling API starts the daemon on the Java
+# of the caller, which is the IDE's own jbr/, and the daemon then stays for its 3 hour
+# idle timeout after the IDE closes. Only a java under an IntelliJ install's jbr/
+# matches, so the daemons of a build (msopenjdk) and of Android Studio stay.
+_lfrWorktreeIdeaGradleDaemons() {
+	ps -eo pid=,args= | awk '
+		/org\.gradle\.launcher\.daemon\.bootstrap\.GradleDaemon/ {
+			if (tolower($2) ~ /\/idea[^\/]*\/jbr\/bin\/java$/ ||
+				tolower($2) ~ /intellij[^\/]*\/jbr\/bin\/java$/) {
+				print $1, $2, "Gradle", $NF
+			}
+		}'
+}
+
+_lfrWorktreeIdeaGradleStopHelp() {
+	cat <<-'EOF'
+		lfrWorktreeIdeaGradleStop - stop the Gradle daemons that a closed IntelliJ left.
+
+		Usage:
+		  lfrWorktreeIdeaGradleStop              if IntelliJ is not running, stop
+		                                         (SIGTERM) each Gradle daemon that
+		                                         runs on the jbr/ of an IntelliJ
+		  lfrWorktreeIdeaGradleStop --dry        list those daemons (stops nothing)
+		  lfrWorktreeIdeaGradleStop --install    run it each 10 minutes with the
+		                                         systemd user timer
+		                                         lfr-idea-gradle-stop.timer
+		  lfrWorktreeIdeaGradleStop --uninstall  remove that timer
+
+		IntelliJ starts a Gradle daemon on its own JetBrains Runtime when it reads
+		the Gradle model of a worktree. The daemon stays for 3 hours after the IDE
+		closes, with 512 MB. While IntelliJ runs, nothing is stopped. The daemons
+		of a build (another Java) are never stopped.
+	EOF
+}
+
+lfrWorktreeIdeaGradleStop() {
+	local caller=lfrWorktreeIdeaGradleStop
+	local unit_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
+	local unit=lfr-idea-gradle-stop
+
+	case "${1-}" in
+	-h | --help)
+		_lfrWorktreeIdeaGradleStopHelp
+
+		return 0
+		;;
+	--install)
+		if [ ! -f "${_lfrToolsEntry-}" ]; then
+			echo "${caller}: load lfrTools.sh first, so the timer knows where it is" >&2
+
+			return 1
+		fi
+
+		mkdir -p "${unit_dir}" || return 1
+
+		cat >"${unit_dir}/${unit}.service" <<-EOF
+			[Unit]
+			Description=Stop the Gradle daemons that a closed IntelliJ left
+
+			[Service]
+			Type=oneshot
+			ExecStart=/bin/bash -c 'source "${_lfrToolsEntry}" && lfrWorktreeIdeaGradleStop'
+		EOF
+
+		cat >"${unit_dir}/${unit}.timer" <<-EOF
+			[Unit]
+			Description=Stop the Gradle daemons that a closed IntelliJ left, each 10 minutes
+
+			[Timer]
+			OnBootSec=10min
+			OnUnitActiveSec=10min
+
+			[Install]
+			WantedBy=timers.target
+		EOF
+
+		systemctl --user daemon-reload && systemctl --user enable --now "${unit}.timer" || return 1
+
+		echo "${caller}: installed and started ${unit}.timer (each 10 minutes)" >&2
+
+		return 0
+		;;
+	--uninstall)
+		systemctl --user disable --now "${unit}.timer" 2>/dev/null
+		rm -f "${unit_dir}/${unit}.service" "${unit_dir}/${unit}.timer"
+		systemctl --user daemon-reload
+
+		echo "${caller}: removed ${unit}.timer" >&2
+
+		return 0
+		;;
+	"" | --dry) ;;
+	*)
+		echo "${caller}: unknown argument ${1}; see ${caller} -h" >&2
+
+		return 1
+		;;
+	esac
+
+	local -a daemons=()
+	mapfile -t daemons < <(_lfrWorktreeIdeaGradleDaemons)
+
+	if [ "${#daemons[@]}" -eq 0 ]; then
+		echo "${caller}: no Gradle daemon runs on the Java of IntelliJ" >&2
+
+		return 0
+	fi
+
+	if [ "${1-}" = --dry ]; then
+		printf '%s\n' "${daemons[@]}"
+
+		return 0
+	fi
+
+	if _lfrWorktreeIdeaRunning; then
+		echo "${caller}: IntelliJ is running, so its ${#daemons[@]} Gradle daemon(s) stay" >&2
+
+		return 0
+	fi
+
+	local daemon pid
+	for daemon in "${daemons[@]}"; do
+		pid="${daemon%% *}"
+
+		if kill -TERM "${pid}" 2>/dev/null; then
+			echo "${caller}: stopped the Gradle daemon ${pid} of a closed IntelliJ" >&2
+		else
+			echo "${caller}: could not stop the Gradle daemon ${pid}" >&2
+		fi
+	done
+}
+
 # Every portal-ext.properties or portal-setup-wizard.properties under LFR_BUNDLES_DIRS
 # whose jdbc.default.url names the database $1. The wizard file counts because it loads
 # after portal-ext.properties and overrides it, and liferay-dxp/ is searched because a

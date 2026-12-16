@@ -54,6 +54,8 @@ lfrTools() {
 		                        IntelliJ's project state (--keep-bundle keeps it)
 		  lfrWorktreeIdeaClean  make IntelliJ forget worktree projects that are
 		                        gone (lfrWorktreeIdeaCleanDry previews it)
+		  lfrWorktreeIdeaGradleStop  stop the Gradle daemons of a closed IntelliJ
+		                        (--install runs it each 10 minutes)
 		  lfrWorktreeIdeaInit   give a worktree the IntelliJ project (and the debug
 		                        profiles) a clone already has, then list it in
 		                        IntelliJ's recent projects (--redo replaces the

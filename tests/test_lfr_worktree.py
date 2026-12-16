@@ -1639,6 +1639,102 @@ class StackSourceTest(LfrWorktreeTestCase):
 		self.assertFalse(any(line.startswith("rsync ") for line in self.log()))
 
 
+class IdeaGradleStopTest(LfrWorktreeTestCase):
+	"""lfrWorktreeIdeaGradleStop stops only the Gradle daemons on the Java of IntelliJ."""
+
+	IDEA_DAEMON = (
+		"101 /opt/idea-2026.1/jbr/bin/java -Xmx512m -cp gradle-launcher-7.3.3.jar "
+		"org.gradle.launcher.daemon.bootstrap.GradleDaemon 7.3.3\n")
+	BUILD_DAEMON = (
+		"202 /jvm/msopenjdk-21/bin/java -Xmx6g -cp gradle-launcher-8.5.jar "
+		"org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.5\n")
+	STUDIO_DAEMON = (
+		"303 /opt/android-studio/jbr/bin/java -cp gradle-launcher-8.5.jar "
+		"org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.5\n")
+	IDEA = "404 /opt/idea-2026.1/jbr/bin/java com.intellij.idea.Main\n"
+
+	def stop(self, *args):
+		return self.bash(
+			'kill() { echo "kill $*" >>"${FAKE_LOG}"; }\n'
+			'systemctl() { echo "systemctl $*" >>"${FAKE_LOG}"; }\n'
+			"lfrWorktreeIdeaGradleStop %s" % " ".join(args))
+
+	def kills(self):
+		return [line for line in self.log() if line.startswith("kill ")]
+
+	def test_stops_only_the_daemon_of_a_closed_intellij(self):
+		write(
+			os.path.join(self.state, "ps"),
+			self.IDEA_DAEMON + self.BUILD_DAEMON + self.STUDIO_DAEMON)
+
+		result = self.stop()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(["kill -TERM 101"], self.kills())
+		self.assertIn("stopped the Gradle daemon 101 of a closed IntelliJ", result.stderr)
+
+	def test_keeps_the_daemon_while_intellij_runs(self):
+		write(os.path.join(self.state, "ps"), self.IDEA_DAEMON + self.IDEA)
+
+		result = self.stop()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual([], self.kills())
+		self.assertIn("IntelliJ is running, so its 1 Gradle daemon(s) stay", result.stderr)
+
+	def test_dry_lists_and_stops_nothing(self):
+		write(os.path.join(self.state, "ps"), self.IDEA_DAEMON + self.BUILD_DAEMON)
+
+		result = self.stop("--dry")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(
+			"101 /opt/idea-2026.1/jbr/bin/java Gradle 7.3.3\n", result.stdout)
+		self.assertEqual([], self.kills())
+
+	def test_says_so_when_there_is_no_daemon(self):
+		write(os.path.join(self.state, "ps"), self.BUILD_DAEMON)
+
+		result = self.stop()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("no Gradle daemon runs on the Java of IntelliJ", result.stderr)
+		self.assertEqual([], self.kills())
+
+	def test_refuses_an_unknown_argument(self):
+		result = self.stop("--now")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("unknown argument --now", result.stderr)
+
+	def test_install_writes_the_timer_and_enables_it(self):
+		result = self.bash(
+			'systemctl() { echo "systemctl $*" >>"${FAKE_LOG}"; }\n'
+			'_lfrToolsEntry="${T}/lfrTools.sh"; touch "${_lfrToolsEntry}"\n'
+			"lfrWorktreeIdeaGradleStop --install")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		unit_dir = os.path.join(self.root, "xdg-config", "systemd", "user")
+		with open(os.path.join(unit_dir, "lfr-idea-gradle-stop.service")) as file:
+			self.assertIn(
+				"source \"%s/lfrTools.sh\" && lfrWorktreeIdeaGradleStop" % self.root,
+				file.read())
+		with open(os.path.join(unit_dir, "lfr-idea-gradle-stop.timer")) as file:
+			self.assertIn("OnUnitActiveSec=10min", file.read())
+		self.assertIn(
+			"systemctl --user enable --now lfr-idea-gradle-stop.timer", self.log())
+
+	def test_install_refuses_without_lfrtools_loaded(self):
+		result = self.bash(
+			'systemctl() { echo "systemctl $*" >>"${FAKE_LOG}"; }\n'
+			"unset _lfrToolsEntry\n"
+			"lfrWorktreeIdeaGradleStop --install")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("load lfrTools.sh first", result.stderr)
+		self.assertFalse(any(line.startswith("systemctl") for line in self.log()))
+
+
 class NotTestedTest(unittest.TestCase):
 
 	@unittest.skip(
