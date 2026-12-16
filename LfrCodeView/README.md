@@ -26,6 +26,10 @@ view> local   uncommitted         2 file(s), untracked included
       edd7a01  2026-07-29  LPD-99541 Add a getAlternateURLs overload that keeps the i18n path
 ```
 
+At the start, `lfrCodeView` clears the screen and the scrollback of the terminal,
+so the list starts on a clean view. In tmux, `ESC [3J` also clears the history of
+the pane. Nothing is cleared when the output is not a terminal.
+
 ## What the picker offers
 
 Before the list opens, one line shows each loading step: the base ref, the

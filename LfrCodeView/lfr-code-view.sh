@@ -49,6 +49,9 @@ _lfrCodeViewHelp() {
 		clears all the marks. n goes to the next marked word, p or N to the
 		previous one.
 
+		At the start, lfrCodeView clears the screen and the scrollback of the
+		terminal (in tmux, the history of the pane).
+
 		The picker lists, leaving out what does not apply, and previews the
 		highlighted entry (a diffstat; local previews git status --short; a file
 		previews its first lines):
@@ -120,6 +123,15 @@ _lfrCodeViewStep() {
 	else
 		printf '\r\033[K' >&2
 	fi
+}
+
+# Clear the screen and the scrollback of the terminal, so the view starts clean.
+# ESC [3J clears the scrollback, also the history of a tmux pane. Nothing
+# happens when stdout is not a terminal.
+_lfrCodeViewClear() {
+	[ -t 1 ] || return 0
+
+	printf '\033[H\033[2J\033[3J'
 }
 
 # Echo the first base ref that exists, to compare the branch against.
@@ -1042,6 +1054,8 @@ lfrCodeView() {
 		esac
 		shift
 	done
+
+	_lfrCodeViewClear
 
 	# Without -a, an argument is a file: only -a takes a ticket.
 	if [ "${files}" = "1" ] || { [ "${allRefs}" = "0" ] && [ -n "${spec}" ]; }; then

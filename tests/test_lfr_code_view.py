@@ -711,6 +711,59 @@ class FirstHunkTest(LfrCodeViewTestCase):
 		self.assertEqual("    10>~ten", view[10])
 
 
+class ClearTest(LfrCodeViewTestCase):
+
+	CLEAR = "\x1b[H\x1b[2J\x1b[3J"
+
+	def stdout_in_a_terminal(self, script):
+		"""Run the script with stdout in a pseudo terminal, and return what it shows."""
+		main, secondary = pty.openpty()
+
+		try:
+			subprocess.run(
+				["bash", "-c", PRELUDE + script], cwd=self.repo, env=self.env(),
+				stdout=secondary, stderr=subprocess.DEVNULL, timeout=60)
+		finally:
+			os.close(secondary)
+
+		output = b""
+
+		while select.select([main], [], [], 0.5)[0]:
+			try:
+				chunk = os.read(main, 65536)
+			except OSError:
+				break
+
+			if not chunk:
+				break
+
+			output += chunk
+
+		os.close(main)
+
+		return output.decode()
+
+	def test_the_start_clears_the_screen_and_the_scrollback(self):
+		self.commit({"a.txt": "a\n"}, "A")
+		self.git("branch", "base")
+
+		shown = self.stdout_in_a_terminal("LFR_CODE_VIEW_BASE=base lfrCodeView")
+
+		self.assertTrue(shown.startswith(self.CLEAR + "lfrCodeView: nothing to view"), repr(shown))
+
+	def test_nothing_is_cleared_when_stdout_is_not_a_terminal(self):
+		self.commit({"a.txt": "a\n"}, "A")
+		self.git("branch", "base")
+
+		result = self.bash("LFR_CODE_VIEW_BASE=base lfrCodeView")
+
+		self.assertEqual(0, result.returncode)
+		self.assertTrue(result.stdout.startswith("lfrCodeView: nothing to view"), repr(result.stdout))
+
+	def test_the_help_does_not_clear(self):
+		self.assertNotIn("\x1b[3J", self.stdout_in_a_terminal("lfrCodeView -h"))
+
+
 class StepTest(LfrCodeViewTestCase):
 
 	def stderr_in_a_terminal(self, script):
