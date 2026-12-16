@@ -424,11 +424,11 @@ _lfrCodeViewDiffEdit() {
 # and an action: render, add WORD PANE, or clear. Each line of the marks file
 # is a color index, a tab, and a word, after a first line next=N. add marks the
 # word, or removes the mark of a marked word, so a second double-click on a word
-# takes its color away. The first word gets reverse video (the color of a
-# search in less), and each next word gets the next color of the list (N), also
+# takes its color away. The first word gets white, and each next word gets the next color of the list (N), also
 # when a word before lost its mark. So a new word does not get the color of a
 # word before it, until the 17 colors are used. Then the list starts again, and
-# skips the colors of the marked words. A word only matches as a
+# skips the colors of the marked words. No color is reverse video: reverse uses
+# the color of the line, so it can look the same as another color. A word only matches as a
 # whole word. The script keeps the color of the line after each word: it
 # writes again the color codes since the last reset. After add, the script
 # makes tmux reload the view in less (R) and search all the marked words, so n
@@ -445,9 +445,9 @@ _lfrCodeViewMarker() {
 
 		my ($raw, $shown, $marks, $action, $word, $pane) = @ARGV;
 		my @colors = (
-			"\e[7m", "\e[30;43m", "\e[30;42m", "\e[30;46m", "\e[30;45m", "\e[97;41m", "\e[97;44m",
+			"\e[30;107m", "\e[30;43m", "\e[30;42m", "\e[30;46m", "\e[30;45m", "\e[97;41m", "\e[97;44m",
 			"\e[30;48;5;208m", "\e[30;48;5;213m", "\e[30;48;5;154m", "\e[30;48;5;117m", "\e[97;48;5;93m",
-			"\e[97;48;5;130m", "\e[97;48;5;30m", "\e[30;48;5;220m", "\e[30;48;5;210m", "\e[30;47m");
+			"\e[97;48;5;130m", "\e[97;48;5;30m", "\e[30;48;5;220m", "\e[30;48;5;210m", "\e[97;48;5;240m");
 		my %index;
 		my $next = 0;
 

@@ -191,10 +191,12 @@ position). Tabs show 4 columns wide (`less -x4`).
 
 In tmux, a double-click on a word in a view of lfrCodeView marks each
 occurrence of the word in a color. The marks of the words before stay, so you
-can follow some variables at the same time. The first word gets reverse video,
-as a search of less. Each next word gets a color that no word before it had:
+can follow some variables at the same time. The first word gets white. Each
+next word gets a color that no word before it had:
 yellow, green, cyan, magenta, red, blue, orange, pink, lime, sky blue,
-purple, brown, teal, gold, salmon, and grey. After these 17 colors, the list
+purple, brown, teal, gold, salmon, and dark grey. No word gets reverse video:
+reverse uses the color of the line, so on a red or a green line it looked the
+same as another color. After these 17 colors, the list
 starts again, but it skips the colors of the marked words. Only whole words
 match:
 `alpha` does not mark `alphaBeta`.

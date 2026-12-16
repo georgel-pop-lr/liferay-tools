@@ -1010,8 +1010,8 @@ class MarkerTest(LfrCodeViewTestCase):
 		shown = self.run_mark("add", "beta")
 
 		self.assertEqual(
-			"int " + ESC + "[7malpha" + ESC + "[0m = " + ESC + "[30;43mbeta" + ESC +
-			"[0m + alphaBeta;\n" + ESC + "[32m+" + ESC + "[7malpha" + ESC + "[0m" + ESC +
+			"int " + ESC + "[30;107malpha" + ESC + "[0m = " + ESC + "[30;43mbeta" + ESC +
+			"[0m + alphaBeta;\n" + ESC + "[32m+" + ESC + "[30;107malpha" + ESC + "[0m" + ESC +
 			"[32m;" + ESC + "[m\n",
 			shown)
 		self.assertEqual("next=2\n0\talpha\n1\tbeta\n", read(self.shown + ".marks"))
@@ -1172,7 +1172,7 @@ class PageTest(LfrCodeViewTestCase):
 		# The added line is green: the color of the line comes back after the
 		# word.
 		self.assertIn(
-			ESC + "[32mline " + ESC + "[7m33" + ESC + "[0m" + ESC + "[32m" + ESC + "[m\n", marked)
+			ESC + "[32mline " + ESC + "[30;107m33" + ESC + "[0m" + ESC + "[32m" + ESC + "[m\n", marked)
 
 		keys = read(os.path.join(self.tmp, "lfr-code-view.tester.diff.lesskey"))
 
@@ -1188,7 +1188,7 @@ class PageTest(LfrCodeViewTestCase):
 		edited = read(os.path.join(self.root, "less.log.edited")).splitlines()
 
 		self.assertEqual(
-			"\033[2m     4\033[0m \033[1;32m+\033[0mline \033[7m2\033[0m again", edited[4])
+			"\033[2m     4\033[0m \033[1;32m+\033[0mline \033[30;107m2\033[0m again", edited[4])
 		self.assertIn(
 			'x noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" clear\\r\\eUR\n',
 			read(os.path.join(self.tmp, "lfr-code-view.tester.file.lesskey")))
