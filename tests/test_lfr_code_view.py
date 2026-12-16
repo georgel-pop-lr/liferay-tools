@@ -120,6 +120,8 @@ exit "${FAKE_LESS_EXIT:-0}"
 # a test sees the order.
 TMUX_STUB = """#!/bin/sh
 printf 'tmux %s\\n' "$*" >>"${FAKE_EVENTS}"
+[ "$1" = show-buffer ] && printf '%s' "${FAKE_BUFFER-}"
+exit 0
 """
 
 EDITOR_STUB = """#!/bin/sh
@@ -991,11 +993,11 @@ class MarkerTest(LfrCodeViewTestCase):
 
 		write(self.raw, "int alpha = beta + alphaBeta;\n" + ESC + "[32m+alpha;" + ESC + "[m\n")
 
-	def run_mark(self, *args):
+	def run_mark(self, *args, **env):
 		result = self.bash(
 			'perl "$(_lfrCodeViewMarker)" "${RAW}" "${SHOWN}" "${SHOWN}.marks" ' +
 			" ".join(shlex.quote(arg) for arg in args),
-			{"FAKE_EVENTS": self.events_file, "RAW": self.raw, "SHOWN": self.shown})
+			{"FAKE_EVENTS": self.events_file, "RAW": self.raw, "SHOWN": self.shown, **env})
 
 		self.assertEqual(0, result.returncode, result.stderr)
 
@@ -1028,6 +1030,8 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.assertIn("int alpha = ", shown)
 
 	def test_no_color_comes_twice_until_the_list_ends_and_then_marked_colors_are_skipped(self):
+		write(self.raw, read(self.raw) + " ".join("word%d" % number for number in range(17)) + "\n")
+
 		for number in range(17):
 			self.run_mark("add", "word%d" % number)
 			self.run_mark("add", "word%d" % number)
@@ -1063,6 +1067,29 @@ class MarkerTest(LfrCodeViewTestCase):
 			 "tmux send -t %9 Enter Escape u",
 			 "tmux send -t %9 R", "tmux send -t %9 Escape U"],
 			read(self.events_file).splitlines())
+
+	def test_buffer_marks_the_selected_text_in_the_pane_of_the_view(self):
+		self.run_mark("buffer", FAKE_BUFFER=" alpha\n", TMUX_PANE="%9")
+
+		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
+		self.assertEqual(
+			["tmux show-buffer", "tmux send -t %9 R", "tmux send -t %9 / C-k",
+			 "tmux send -t %9 -l -- \\balpha\\b", "tmux send -t %9 Enter Escape u"],
+			read(self.events_file).splitlines())
+
+	def test_buffer_of_more_than_one_line_marks_nothing(self):
+		self.run_mark("render")
+		self.run_mark("buffer", FAKE_BUFFER="alpha\nbeta", TMUX_PANE="%9")
+
+		self.assertEqual(["tmux show-buffer"], read(self.events_file).splitlines())
+		self.assertEqual("next=0\n", read(self.shown + ".marks"))
+
+	def test_a_part_of_a_word_marks_nothing(self):
+		self.run_mark("render")
+		self.run_mark("add", "alph", "%9")
+
+		self.assertEqual("next=0\n", read(self.shown + ".marks"))
+		self.assertFalse(os.path.exists(self.events_file))
 
 	def test_render_and_clear_do_not_call_tmux(self):
 		self.run_mark("add", "alpha")
@@ -1176,6 +1203,7 @@ class PageTest(LfrCodeViewTestCase):
 
 		keys = read(os.path.join(self.tmp, "lfr-code-view.tester.diff.lesskey"))
 
+		self.assertIn('s noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" buffer\\r\n', keys)
 		self.assertIn('x noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" clear\\r\\eUR\n', keys)
 
 	def test_file_page_keeps_the_marks_after_an_edit(self):

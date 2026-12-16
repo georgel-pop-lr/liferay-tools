@@ -103,7 +103,7 @@ Each key shows as two buttons, as in the tmux bar: the keys on yellow, such as
 the prompt).
 
 In tmux the keys of the bottom line are clickable: a click on a key pushes it
-(`back`, `edit`, `quit`, `open a file`, `search`, `next`, `prev`, `clear`). `Esc` also goes
+(`back`, `edit`, `quit`, `open a file`, `search`, `next`, `prev`, `mark`, `clear`). `Esc` also goes
 back to the list. tmux does both while a view of lfrCodeView runs (pane option
 `@lfr_code_view_view`), and only when the bottom line shows the keys: at a
 prompt of less, such as `/` search, `Esc` stays `Esc`. A lesskey binding cannot
@@ -112,7 +112,7 @@ give `Esc` alone, because the arrow keys also start with `Esc`.
 | Where | Toolbar | Keys |
 | --- | --- | --- |
 | the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `esc`, `ctrl-c`, or `q` in an empty search input quit (`←` moves in the input) |
-| a diff | the bottom line of the view | `←`, `esc`, or `b` back to the list, `v` edit the file of the top line of the screen at that line (a line of the stat, such as ` a.txt | 4 ++`, opens the first change of that file; another header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit; the file opens on its first changed lines of this diff, marked, so for an old commit the lines can be moved), a double-click on a word marks it in a color (see [Highlight a word](#highlight-a-word)), `x` clear the marks, `n` next match, `p` or `N` previous match (`p` is easier to type; `P` or `%` goes to a percent, such as `50P`), `q` quit |
+| a diff | the bottom line of the view | `←`, `esc`, or `b` back to the list, `v` edit the file of the top line of the screen at that line (a line of the stat, such as ` a.txt | 4 ++`, opens the first change of that file; another header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit; the file opens on its first changed lines of this diff, marked, so for an old commit the lines can be moved), a double-click on a word marks it in a color (see [Highlight a word](#highlight-a-word)), `s` mark the selected word, `x` clear the marks, `n` next match, `p` or `N` previous match (`p` is easier to type; `P` or `%` goes to a percent, such as `50P`), `q` quit |
 
 The arrows drive the whole thing (right goes in, left comes back out) and the
 letters still work, so use whichever you reach for. One `lfrCodeView` reads as
@@ -201,6 +201,10 @@ starts again, but it skips the colors of the marked words. Only whole words
 match:
 `alpha` does not mark `alphaBeta`.
 
+- If a double-click is hard, select the word with a drag, then press `s` or
+  click `mark`. The script marks the text that was selected last in tmux (`tmux
+  show-buffer`). Text of more than one line marks nothing, and so does text
+  that is not a whole word of the view, such as a part of a word.
 - A double-click on a marked word removes its mark. The next new word does
   not take its color: it gets the next color of the list.
 - `n` goes to the next marked word, and `p` or `N` to the previous one, from
