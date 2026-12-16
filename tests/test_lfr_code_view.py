@@ -142,6 +142,12 @@ def unfill(text):
 	return re.sub("\033\\[0+m$", "", text, flags=re.M)
 
 
+def undecorate(text):
+	text = re.sub("^\033\\[2;37m[ 0-9]{6}\033\\[0m ", "", text, flags=re.M)
+
+	return re.sub(" \033\\[1m[^\033]*\033\\[22m$", "", text, flags=re.M)
+
+
 def write(path, text=""):
 	os.makedirs(os.path.dirname(path), exist_ok=True)
 
@@ -1246,12 +1252,29 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.run_mark("added")
 		shown = self.wait_for_file(lambda: "added=1" in read(self.shown + ".marks"))
 
-		self.assertEqual("".join(line + "\n" for line in lines[:5] + lines[6:12] + lines[13:]), shown)
+		self.assertEqual(
+			"".join(line + "\n" for line in lines[:5] + lines[6:12] + lines[13:]), undecorate(shown))
 
 		self.run_mark("added")
 		shown = self.wait_for_file(lambda: "added" not in read(self.shown + ".marks"))
 
-		self.assertEqual(read(self.raw), shown)
+		self.assertEqual(read(self.raw), undecorate(shown))
+
+	def test_a_line_of_a_hunk_starts_with_its_new_line_and_the_hunk_shows_the_path(self):
+		self.write_diff()
+		self.run_mark("render")
+
+		number = ESC + "[2;37m{:>6}" + ESC + "[0m "
+
+		self.assertEqual(
+			["@@ -1,3 +1,3 @@ " + ESC + "[1ma.txt" + ESC + "[22m",
+			 number.format(1) + " one", number.format("") + ESC + "[31m-two" + ESC + "[m",
+			 number.format(2) + ESC + "[32m+TWO" + ESC + "[m", number.format(3) + " three"],
+			self.view().splitlines()[3:8])
+		self.assertEqual(
+			["@@ -1,2 +1,1 @@ " + ESC + "[1mb.txt" + ESC + "[22m",
+			 number.format("") + ESC + "[31m-gone" + ESC + "[m", number.format(1) + " kept"],
+			self.view().splitlines()[11:])
 
 	def test_added_keeps_the_marks(self):
 		self.write_diff()
@@ -1298,6 +1321,15 @@ class MarkerTest(LfrCodeViewTestCase):
 
 		at = self.bash(
 			'awk -v t=7 -f "$(_lfrCodeViewDiffMap)" "${SHOWN}"', {"SHOWN": self.shown}).stdout
+
+		self.assertEqual("a.txt\t3\n", at)
+
+	def test_the_edit_map_reads_the_view_with_the_line_numbers(self):
+		self.write_diff()
+		self.run_mark("render")
+
+		at = self.bash(
+			'awk -v t=8 -f "$(_lfrCodeViewDiffMap)" "${SHOWN}"', {"SHOWN": self.shown}).stdout
 
 		self.assertEqual("a.txt\t3\n", at)
 

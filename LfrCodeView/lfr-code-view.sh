@@ -384,7 +384,7 @@ _lfrCodeViewDiffMap() {
 			if (target == "" || path == target) { print path "\t" (at ? at : 1); done = 1; exit }
 			if (other == "") other = path "\t" (at ? at : 1)
 		}
-		{ gsub(/\033\[[0-9;]*[mK]/, "") }
+		{ sub(/^\033\[2;37m[ 0-9]*\033\[0m /, ""); gsub(/\033\[[0-9;]*[mK]/, "") }
 		NR == t { want = 1; if (!hunk && /^ /) target = statPath($0) }
 		/^diff --git / { file = ""; hunk = 0; next }
 		!hunk && /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); if (file == "/dev/null") file = ""; next }
@@ -579,6 +579,37 @@ _lfrCodeViewMarker() {
 		};
 		my @show = $kept->($added);
 
+		# In a diff, each line of a hunk starts with its line in the new file (an
+		# empty column for a removed line), and the @@ line of each hunk shows the
+		# path. The column has 7 characters, so the tabs stay aligned. The map of
+		# the edit script removes the column again.
+		my (@prefix, %path);
+		{
+			my ($hunk, $new, $path) = (0, 0, '');
+			for my $i (0 .. $#lines) {
+				(my $text = $lines[$i]) =~ s/\e\[[0-9;]*[mK]//g;
+				if ($text =~ /^diff --git /) {
+					($hunk, $path) = (0, '');
+				}
+				elsif (!$hunk && $text =~ m{^--- (?:a/)?(.+)$}) {
+					$path = $1 if $1 ne '/dev/null';
+				}
+				elsif (!$hunk && $text =~ m{^\+\+\+ (?:b/)?(.+)$}) {
+					$path = $1 if $1 ne '/dev/null';
+				}
+				elsif ($text =~ /^@@ -\S+ \+(\d+)/) {
+					($hunk, $new) = (1, $1);
+					$path{$i} = $path if $path ne '';
+				}
+				elsif ($hunk && $text =~ /^[ +]/) {
+					$prefix[$i] = sprintf "\e[2;37m%6d\e[0m ", $new++;
+				}
+				elsif ($hunk && $text =~ /^-/) {
+					$prefix[$i] = "\e[2;37m      \e[0m ";
+				}
+			}
+		}
+
 		# less keeps the byte position of the top line when it reloads the view (R).
 		# So each line of the view has the same length with or without marks: a
 		# filler code (ESC [ 0...0 m) at the end of the line gives the bytes that
@@ -589,7 +620,8 @@ _lfrCodeViewMarker() {
 		my ($all, $full);
 		$all = join '|', map { whole($_, quotemeta $_, '(?<!\w)', '(?!\w)') } sort { length $b <=> length $a } @words if @words;
 		my @out;
-		for my $line (@lines[@show]) {
+		for my $i (@show) {
+			my $line = $lines[$i];
 			my $end = $line =~ s/\n\z// ? "\n" : '';
 			my ($state, $result) = ('', '');
 			for my $part (split /(\e\[[0-9;]*m)/, $line) {
@@ -611,6 +643,8 @@ _lfrCodeViewMarker() {
 			else {
 				$full = 1;
 			}
+			$result = $prefix[$i] . $result if defined $prefix[$i];
+			$result =~ s/(@@ -\S+ \+\S+ @@)/$1 \e[1m$path{$i}\e[22m/ if exists $path{$i};
 			push @out, $result . $end;
 		}
 

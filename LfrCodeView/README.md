@@ -53,6 +53,11 @@ Rows that do not apply are left out, so on a clean worktree you get just the
 commits. Each commit starts with its number. The oldest commit is 1, so the
 number of the newest commit tells how many commits there are.
 
+In a diff, each line of a hunk starts with its line number in the new file. A
+removed line has no number. The `@@` line of each hunk shows the path of the
+file, so you see the file of the hunk that you read. The number column has 7
+characters, so the tabs stay aligned.
+
 ### The search input
 
 The search input of the picker searches the entries. From 3 characters, the 5
