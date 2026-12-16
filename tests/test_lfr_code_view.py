@@ -1084,6 +1084,23 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.assertEqual(["tmux show-buffer"], read(self.events_file).splitlines())
 		self.assertEqual("next=0\n", read(self.shown + ".marks"))
 
+	def test_a_second_buffer_or_set_keeps_the_mark(self):
+		self.run_mark("buffer", FAKE_BUFFER="alpha", TMUX_PANE="%9")
+		shown = read(self.shown)
+		os.remove(self.events_file)
+
+		self.run_mark("buffer", FAKE_BUFFER="alpha", TMUX_PANE="%9")
+		self.run_mark("set", "alpha", "%9")
+
+		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
+		self.assertEqual(shown, read(self.shown))
+		self.assertEqual(["tmux show-buffer"], read(self.events_file).splitlines())
+
+	def test_set_marks_a_new_word(self):
+		self.run_mark("set", "alpha", "%9")
+
+		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
+
 	def test_a_part_of_a_word_marks_nothing(self):
 		self.run_mark("render")
 		self.run_mark("add", "alph", "%9")
