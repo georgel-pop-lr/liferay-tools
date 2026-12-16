@@ -103,7 +103,7 @@ Each key shows as two buttons, as in the tmux bar: the keys on yellow, such as
 the prompt).
 
 In tmux the keys of the bottom line are clickable: a click on a key pushes it
-(`back`, `edit`, `quit`, `open a file`, `search`, `next`, `prev`, `mark`, `clear`). `Esc` also goes
+(`back`, `edit`, `quit`, `open file`, `added only`, `search`, `next`, `prev`, `mark`, `clear`). `Esc` also goes
 back to the list. tmux does both while a view of lfrCodeView runs (pane option
 `@lfr_code_view_view`), and only when the bottom line shows the keys: at a
 prompt of less, such as `/` search, `Esc` stays `Esc`. A lesskey binding cannot
@@ -112,7 +112,7 @@ give `Esc` alone, because the arrow keys also start with `Esc`.
 | Where | Toolbar | Keys |
 | --- | --- | --- |
 | the list | on the picker's bottom border | `↑` `↓` move, `→` or `enter` view the highlighted entry, `esc`, `ctrl-c`, or `q` in an empty search input quit (`←` moves in the input) |
-| a diff | the bottom line of the view | `←`, `esc`, or `b` back to the list, `v` edit the file of the top line of the screen at that line (a line of the stat, such as ` a.txt | 4 ++`, opens the first change of that file; another header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit; the file opens on its first changed lines of this diff, marked, so for an old commit the lines can be moved), a double-click on a word marks it in a color (see [Highlight a word](#highlight-a-word)), `s` mark the selected word, `x` clear the marks, `n` next match, `p` or `N` previous match (`p` is easier to type; `P` or `%` goes to a percent, such as `50P`), `q` quit |
+| a diff | the bottom line of the view | `←`, `esc`, or `b` back to the list, `v` edit the file of the top line of the screen at that line (a line of the stat, such as ` a.txt | 4 ++`, opens the first change of that file; another header line opens the first change of the next file; the worktree copy, so for an old commit the line can be moved), `o` open a file of this diff (a picker over its files; one file opens at once; the worktree copy, not the copy of the commit; the file opens on its first changed lines of this diff, marked, so for an old commit the lines can be moved), `a` show only the added code (see [Only the added code](#only-the-added-code)), a double-click on a word marks it in a color (see [Highlight a word](#highlight-a-word)), `s` mark the selected word, `x` clear the marks, `n` next match, `p` or `N` previous match (`p` is easier to type; `P` or `%` goes to a percent, such as `50P`), `q` quit |
 
 The arrows drive the whole thing (right goes in, left comes back out) and the
 letters still work, so use whichever you reach for. One `lfrCodeView` reads as
@@ -236,6 +236,15 @@ The mouse wheel scrolls less 3 lines a step, through `WheelUpPane` and
 `WheelDownPane` in the same file. less does not ask for the mouse, so tmux
 would drop the wheel event. `less --mouse` is not used: with it, the clicks go to
 less, and the double-click stops working.
+
+## Only the added code
+
+In a diff, press `a` (or click `added only`) to hide the removed lines (`-`).
+The view then shows the code as it is now. Press `a` again to show the removed
+lines. The view stays at the same line. A removed line at the top goes to the
+line after it. The marks stay. `v` still opens the right line: the edit script
+reads the view, and its map counts only the new lines. Only the lines in the
+hunks go: the `--- a/` header lines stay.
 
 ## Base ref
 

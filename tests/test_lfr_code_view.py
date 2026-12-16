@@ -100,6 +100,7 @@ fi
 	printf 'MAP %s\\n' "${LFR_CODE_VIEW_MAP}"
 	printf 'TOP %s\\n' "${LFR_CODE_VIEW_TOP}"
 	printf 'MARK %s\\n' "${LFR_CODE_VIEW_MARK}"
+	printf 'DIFF %s\\n' "${LFR_CODE_VIEW_DIFF}"
 	for last; do :; done
 	[ -f "${last}" ] && printf 'DIFFLINES %s\\n' "$(wc -l <"${last}")"
 	[ -f "${last}" ] && cp "${last}" "${FAKE_LESS_LOG}.file"
@@ -1142,6 +1143,90 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.assertEqual("next=0\n", read(self.shown + ".marks"))
 		self.assertFalse(os.path.exists(self.events_file))
 
+	def write_diff(self):
+		red, green, reset = ESC + "[31m", ESC + "[32m", ESC + "[m"
+		lines = [
+			"diff --git a/a.txt b/a.txt", ESC + "[1m--- a/a.txt" + reset, "+++ b/a.txt",
+			"@@ -1,3 +1,3 @@", " one", red + "-two" + reset, green + "+TWO" + reset, " three",
+			"diff --git a/b.txt b/b.txt", "--- a/b.txt", "+++ b/b.txt", "@@ -1,2 +1,1 @@",
+			red + "-gone" + reset, " kept"]
+		write(self.raw, "".join(line + "\n" for line in lines))
+
+		return lines
+
+	def test_added_hides_the_removed_lines_of_the_hunks_and_a_second_added_shows_them(self):
+		lines = self.write_diff()
+		self.run_mark("render")
+
+		self.run_mark("added")
+		shown = self.wait_for_file(lambda: "added=1" in read(self.shown + ".marks"))
+
+		self.assertEqual("".join(line + "\n" for line in lines[:5] + lines[6:12] + lines[13:]), shown)
+
+		self.run_mark("added")
+		shown = self.wait_for_file(lambda: "added" not in read(self.shown + ".marks"))
+
+		self.assertEqual(read(self.raw), shown)
+
+	def test_added_keeps_the_marks(self):
+		self.write_diff()
+		self.run_mark("add", "kept")
+
+		self.run_mark("added")
+		self.wait_for_file(lambda: "added=1" in read(self.shown + ".marks"))
+		self.run_mark("render")
+
+		self.assertEqual("next=1\nadded=1\n0\tkept\n", read(self.shown + ".marks"))
+		self.assertIn(" " + ESC + "[30;107mkept" + ESC + "[0m\n", read(self.shown))
+		self.assertNotIn("gone", read(self.shown))
+
+	def test_added_in_tmux_reloads_less_at_the_same_raw_line(self):
+		self.write_diff()
+		self.run_mark("render")
+
+		# The raw line 8 (" three") is the line 7 when the line 6 ("-two") is hidden.
+		self.run_mark("added", TMUX_PANE="%9", FAKE_SCREEN="line 8  (press RETURN)")
+
+		self.assertEqual(
+			["tmux send -t %9 =", "tmux capture-pane -p -t %9", "tmux send -t %9 R",
+			 "tmux send -t %9 -l 7g", "tmux send -t %9 C-l"],
+			self.wait_for_events(5))
+
+		os.remove(self.events_file)
+
+		# In the view with no removed lines, the line 6 is "+TWO": the line 7 of the full view.
+		self.run_mark("added", TMUX_PANE="%9", FAKE_SCREEN="line 6  (press RETURN)")
+
+		self.assertEqual("tmux send -t %9 -l 7g", self.wait_for_events(5)[3])
+
+		os.remove(self.events_file)
+
+		# A removed line goes to the first line after it: "-two" (6) goes to "+TWO" (6).
+		self.run_mark("added", TMUX_PANE="%9", FAKE_SCREEN="line 6  (press RETURN)")
+
+		self.assertEqual("tmux send -t %9 -l 6g", self.wait_for_events(5)[3])
+
+	def test_the_edit_map_reads_the_view_with_the_removed_lines_hidden(self):
+		self.write_diff()
+		self.run_mark("added")
+		self.wait_for_file(lambda: "added=1" in read(self.shown + ".marks"))
+
+		at = self.bash(
+			'awk -v t=7 -f "$(_lfrCodeViewDiffMap)" "${SHOWN}"', {"SHOWN": self.shown}).stdout
+
+		self.assertEqual("a.txt\t3\n", at)
+
+	def wait_for_file(self, ready):
+		for _ in range(50):
+			if os.path.exists(self.shown + ".marks") and ready():
+				break
+
+			time.sleep(0.1)
+
+		time.sleep(0.2)
+
+		return read(self.shown)
+
 	def test_render_and_clear_do_not_call_tmux(self):
 		self.run_mark("add", "alpha")
 		self.run_mark("render")
@@ -1193,7 +1278,7 @@ class PageTest(LfrCodeViewTestCase):
 
 		self.assertIn(
 			"ARG -P?pB%pB\\%:-." + buttons(
-				"esc|b back", "v edit", "q quit", "o open a file", "/ search",
+				"esc|b back", "v edit", "q quit", "o open file", "a added only",
 				"n next") + "\n",
 			log)
 		self.assertIn("commit " + self.sha, diff[0])
@@ -1245,6 +1330,8 @@ class PageTest(LfrCodeViewTestCase):
 
 		self.assertTrue(diff.endswith(".view"), diff)
 		self.assertIn("MARK " + diff + ".mark\n", log)
+		# The edit script reads the view: with a, the view has no removed lines.
+		self.assertIn("DIFF " + diff + "\n", log)
 		self.assertNotIn(".view", [line for line in log.splitlines() if line.startswith("EDIT")][0])
 
 		# The added line is green: the color of the line comes back after the
@@ -1256,6 +1343,7 @@ class PageTest(LfrCodeViewTestCase):
 
 		self.assertIn('s noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" buffer\\r\n', keys)
 		self.assertIn('x noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" clear\\r\n', keys)
+		self.assertIn('a noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" added\\r\n', keys)
 
 	def test_file_page_keeps_the_marks_after_an_edit(self):
 		result = self.bash(

@@ -90,6 +90,10 @@ _lfrCodeViewHelp() {
 		                o open a file of this diff (a picker over its files,
 		                in the worktree as they are now). The file opens on
 		                its first changed lines of the diff, marked.
+		                a show only the added code: the view hides the
+		                removed lines, so you see the code as it is now.
+		                Press a again to show them. v still opens the
+		                right line.
 
 		So it loops through as many diffs as you want until you close it. Going back
 		works inside the diff itself (left and b are rebound in the pager), no need
@@ -445,7 +449,7 @@ _lfrCodeViewMarker() {
 		use warnings;
 
 		my ($raw, $shown, $marks, $action, $word, $pane) = @ARGV;
-		my $from_less = $action eq 'buffer' || $action eq 'clear';
+		my $from_less = $action eq 'buffer' || $action eq 'clear' || $action eq 'added';
 
 		# buffer marks the text that was selected last in tmux (key s), in the pane
 		# of the view. Text of more than one line marks nothing.
@@ -467,12 +471,17 @@ _lfrCodeViewMarker() {
 			"\e[97;48;5;130m", "\e[97;48;5;30m", "\e[30;48;5;220m", "\e[30;48;5;210m", "\e[97;48;5;240m");
 		my %index;
 		my $next = 0;
+		my $added = 0;
 
 		if (open my $in, '<', $marks) {
 			while (<$in>) {
 				chomp;
 				if (/^next=(\d+)$/) {
 					$next = $1;
+					next;
+				}
+				if (/^added=(\d)$/) {
+					$added = $1;
 					next;
 				}
 				my ($i, $w) = split /\t/, $_, 2;
@@ -507,6 +516,9 @@ _lfrCodeViewMarker() {
 			%index = ();
 			$next = 0;
 		}
+		elsif ($action eq 'added') {
+			$added = $added ? 0 : 1;
+		}
 
 		my @words = sort { $index{$a} <=> $index{$b} } keys %index;
 
@@ -514,8 +526,8 @@ _lfrCodeViewMarker() {
 		# The marks add color codes, so the same byte is then on another line. So
 		# the script reads the line of the jump target first: = shows "line N"
 		# (less -P=), and after R, Ng goes back to that line.
-		$pane //= $ENV{TMUX_PANE} if $action eq 'clear';
-		my $tmux = defined $pane && ($action eq 'add' || $action eq 'clear');
+		$pane //= $ENV{TMUX_PANE} if $from_less;
+		my $tmux = defined $pane && $action ne 'render';
 		my $line;
 
 		if ($tmux) {
@@ -541,6 +553,7 @@ _lfrCodeViewMarker() {
 
 		open my $out, '>', $marks or die "$marks: $!\n";
 		print $out "next=$next\n";
+		print $out "added=1\n" if $added;
 		print $out "$index{$_}\t$_\n" for @words;
 		close $out;
 
@@ -550,12 +563,48 @@ _lfrCodeViewMarker() {
 		}
 
 		open my $src, '<', $raw or die "$raw: $!\n";
+		my @lines = <$src>;
+		close $src;
+
+		# The indexes of the raw lines that the view shows. With added=1 (key a),
+		# the view hides the removed lines of the hunks, so it shows the new code.
+		# The edit script reads the view, and its map counts only the new lines,
+		# so v still opens the right line.
+		my $kept = sub {
+			my ($hide, $hunk, @kept) = (shift, 0);
+			for my $i (0 .. $#lines) {
+				(my $text = $lines[$i]) =~ s/\e\[[0-9;]*[mK]//g;
+				if ($text =~ /^diff --git /) {
+					$hunk = 0;
+				}
+				elsif ($text =~ /^@@ /) {
+					$hunk = 1;
+				}
+				elsif ($hide && $hunk && $text =~ /^-/) {
+					next;
+				}
+				push @kept, $i;
+			}
+			return @kept;
+		};
+		my @show = $kept->($added);
+
+		# a changes the lines of the view: the line N of before is the first line
+		# of now at the same raw line or after it.
+		if ($action eq 'added' && defined $line) {
+			my @before = $kept->(!$added);
+			my $at = $before[$line - 1] // $#lines;
+			my $now = grep { $_ < $at } @show;
+			$line = $now + 1;
+		}
+
+		@lines = @lines[@show];
 		open my $dst, '>', $shown or die "$shown: $!\n";
 
 		if (@words) {
 			my $all = join '|', map { whole($_, quotemeta $_, '(?<!\w)', '(?!\w)') } sort { length $b <=> length $a } @words;
 
-			while (my $line = <$src>) {
+			for my $line (@lines) {
 				my ($state, $result) = ('', '');
 				for my $part (split /(\e\[[0-9;]*m)/, $line) {
 					if ($part =~ /^\e\[([0-9;]*)m$/) {
@@ -571,7 +620,7 @@ _lfrCodeViewMarker() {
 			}
 		}
 		else {
-			print $dst $_ while <$src>;
+			print $dst @lines;
 		}
 
 		close $dst;
@@ -589,13 +638,13 @@ _lfrCodeViewMarker() {
 			system 'tmux', 'send', '-t', $pane, 'C-l';
 		}
 
-		if ($action eq 'add' && @words) {
+		if ($action ne 'clear' && @words) {
 			my $search = join '|', map { (my $p = $_) =~ s/([][\\.^\$*+?(){}|])/\\$1/g; whole($_, $p, '\b', '\b') } @words;
 			system 'tmux', 'send', '-t', $pane, '/', 'C-k';
 			system 'tmux', 'send', '-t', $pane, '-l', '--', $search;
 			system 'tmux', 'send', '-t', $pane, 'Enter', 'Escape', 'u';
 		}
-		else {
+		elsif ($action ne 'added') {
 			system 'tmux', 'send', '-t', $pane, 'Escape', 'U';
 		}
 	EOF
@@ -660,17 +709,18 @@ _lfrCodeViewPage() {
 	# The keys are on the bottom line, the percent first, as many as fit.
 	local toolbar
 
-	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 'o open a file' '/ search' 'n next' 'p|N prev' 's|double-click mark' 'x clear')"
+	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 'o open file' 'a added only' '/ search' 'n next' 'p|N prev' 's|double-click mark' 'x clear')"
 
 	# v runs the editor on the file and the line of the top line of the screen
 	# (%lt), and the mark z keeps the place. The paths come in the environment: in
 	# a # command less reads ".", "?", and ":" as prompt characters. o quits with
 	# its own code (111, the code of o), and the loop then opens the file search
-	# over the files of this entry. x clears the marks of the double-clicks: less
-	# shows the copy of the diff with the marks (diff.view), and the edit script
-	# reads the diff itself.
+	# over the files of this entry. x clears the marks of the double-clicks. a
+	# hides the removed lines, and a second a shows them again. less shows a copy
+	# of the diff (diff.view) with the marks and with or without the removed
+	# lines. The edit script reads that copy, so its line numbers match.
 	if map="$(_lfrCodeViewDiffMap)" && edit="$(_lfrCodeViewDiffEdit)" && marker="$(_lfrCodeViewMarker)" &&
-		keys="$(_lfrCodeViewKeys diff.lesskey "v set-mark z\\#^Psh \"\${LFR_CODE_VIEW_EDIT}\" %lt\\r'z"$'\n'"o quit o"$'\n'"$(_lfrCodeViewMarkKeys)"$'\n')" &&
+		keys="$(_lfrCodeViewKeys diff.lesskey "v set-mark z\\#^Psh \"\${LFR_CODE_VIEW_EDIT}\" %lt\\r'z"$'\n'"o quit o"$'\n'"a noaction \\#^Psh \"\${LFR_CODE_VIEW_MARK}\" added\\r"$'\n'"$(_lfrCodeViewMarkKeys)"$'\n')" &&
 		diff="$(mktemp "${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.diff.XXXXXX")"; then
 		_lfrCodeViewDiff "${value}" "${base}" >"${diff}"
 		_lfrCodeViewMarks "${marker}" "${diff}" "${diff}.view"
@@ -683,7 +733,7 @@ _lfrCodeViewPage() {
 		# sends b for Esc and for a click on "back" in the bottom line. The pane
 		# option @lfr_code_view_mark gives tmux the script of the marks.
 		_lfrCodeViewPaneOptions "${diff}.view.mark"
-		LESSKEYIN="${keys}" LFR_CODE_VIEW_DIFF="${diff}" LFR_CODE_VIEW_EDIT="${edit}" \
+		LESSKEYIN="${keys}" LFR_CODE_VIEW_DIFF="${diff}.view" LFR_CODE_VIEW_EDIT="${edit}" \
 			LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_MAP="${map}" \
 			LFR_CODE_VIEW_MARK="${diff}.view.mark" LFR_CODE_VIEW_TOP="$(git rev-parse --show-toplevel)" \
 			less -R -P"${toolbar}" '-P=line %lj' -- "${diff}.view"
