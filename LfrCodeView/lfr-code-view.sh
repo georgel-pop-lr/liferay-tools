@@ -445,6 +445,7 @@ _lfrCodeViewMarker() {
 		use warnings;
 
 		my ($raw, $shown, $marks, $action, $word, $pane) = @ARGV;
+		my $from_less = $action eq 'buffer' || $action eq 'clear';
 
 		# buffer marks the text that was selected last in tmux (key s), in the pane
 		# of the view. Text of more than one line marks nothing.
@@ -509,6 +510,35 @@ _lfrCodeViewMarker() {
 
 		my @words = sort { $index{$a} <=> $index{$b} } keys %index;
 
+		# less keeps the byte position of the top line when it reloads the view (R).
+		# The marks add color codes, so the same byte is then on another line. So
+		# the script reads the line of the jump target first: = shows "line N"
+		# (less -P=), and after R, Ng goes back to that line.
+		$pane //= $ENV{TMUX_PANE} if $action eq 'clear';
+		my $tmux = defined $pane && ($action eq 'add' || $action eq 'clear');
+		my $line;
+
+		if ($tmux) {
+			# less runs the script of s and x, and waits for it before it reads the
+			# keys. So the script goes on in the background.
+			if ($from_less) {
+				defined(my $pid = fork) or die "fork: $!\n";
+				exit 0 if $pid;
+				open STDIN, '<', '/dev/null';
+				open STDOUT, '>', '/dev/null';
+				open STDERR, '>', '/dev/null';
+				select undef, undef, undef, 0.1;
+			}
+			system 'tmux', 'send', '-t', $pane, '=';
+			select undef, undef, undef, 0.2;
+			if (open my $rows, '-|', 'tmux', 'capture-pane', '-p', '-t', $pane) {
+				while (<$rows>) {
+					$line = $1 if /^line (\d+)\b/;
+				}
+				close $rows;
+			}
+		}
+
 		open my $out, '>', $marks or die "$marks: $!\n";
 		print $out "next=$next\n";
 		print $out "$index{$_}\t$_\n" for @words;
@@ -546,14 +576,15 @@ _lfrCodeViewMarker() {
 
 		close $dst;
 
-		exit 0 if $action ne 'add' || !defined $pane;
+		exit 0 if !$tmux;
 
 		# R drops the keys that wait in the input of less, so wait for it before
 		# the search.
 		system 'tmux', 'send', '-t', $pane, 'R';
 		select undef, undef, undef, 0.2;
+		system 'tmux', 'send', '-t', $pane, '-l', "${line}g" if defined $line;
 
-		if (@words) {
+		if ($action eq 'add' && @words) {
 			my $search = join '|', map { (my $p = $_) =~ s/([][\\.^\$*+?(){}|])/\\$1/g; whole($_, $p, '\b', '\b') } @words;
 			system 'tmux', 'send', '-t', $pane, '/', 'C-k';
 			system 'tmux', 'send', '-t', $pane, '-l', '--', $search;
@@ -577,12 +608,12 @@ _lfrCodeViewMarks() {
 }
 
 # Echo the lesskey lines of the marks. s marks the text that was selected last
-# in tmux: the script reloads the view through tmux. x clears the marks, clears
-# the search of the marks (ESC U), and reloads the view (R). R comes last: it
-# drops the keys that wait in the input.
+# in tmux. x clears the marks. In both, the script reloads the view through
+# tmux (R), at the same line. Marks need tmux, so x outside tmux has nothing to
+# clear.
 _lfrCodeViewMarkKeys() {
 	printf '%s\n' 's noaction \#^Psh "${LFR_CODE_VIEW_MARK}" buffer\r' \
-		'x noaction \#^Psh "${LFR_CODE_VIEW_MARK}" clear\r\eUR'
+		'x noaction \#^Psh "${LFR_CODE_VIEW_MARK}" clear\r'
 }
 
 # Set the pane options of a view while less runs: @lfr_code_view_view, and
@@ -650,7 +681,7 @@ _lfrCodeViewPage() {
 		LESSKEYIN="${keys}" LFR_CODE_VIEW_DIFF="${diff}" LFR_CODE_VIEW_EDIT="${edit}" \
 			LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_MAP="${map}" \
 			LFR_CODE_VIEW_MARK="${diff}.view.mark" LFR_CODE_VIEW_TOP="$(git rev-parse --show-toplevel)" \
-			less -R -P"${toolbar}" -- "${diff}.view"
+			less -R -P"${toolbar}" '-P=line %lj' -- "${diff}.view"
 		status="$?"
 		_lfrCodeViewPaneOptions
 
@@ -765,7 +796,7 @@ _lfrCodeViewFilePage() {
 			cd "${top}" || exit 1
 			LESSKEYIN="${keys}" LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_PATH="${path}" \
 				LFR_CODE_VIEW_MARK="${view}.mark" LFR_CODE_VIEW_RENDER="${render}" \
-				less -R -x4 -j.25 --header="${rows}" -P"${toolbar}" "${jump[@]}" -- "${view}"
+				less -R -x4 -j.25 --header="${rows}" -P"${toolbar}" '-P=line %lj' "${jump[@]}" -- "${view}"
 		)
 		status="$?"
 		_lfrCodeViewPaneOptions

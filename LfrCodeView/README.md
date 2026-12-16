@@ -217,7 +217,10 @@ less here uses GNU regex, so one search cannot give each word its own color.
 So the script of `_lfrCodeViewMarker` (perl) writes the marks into a copy of
 the view, and less reloads it (`R`). After `R` the script searches all the
 marked words (`/`, `^K`), so `n` and `p` work, and `ESC u` hides the search
-color, which would cover the marks. While a view runs, the pane option
+color, which would cover the marks. less keeps the byte position of the top
+line on `R`, and the color codes move the text. So before `R` the script types
+`=`, which shows `line N` (less `-P=line %lj`), and after `R` it goes back to
+line N. So the view stays at the same place. While a view runs, the pane option
 `@lfr_code_view_mark` gives tmux the path of the script.
 
 In another less, such as `man`, a double-click searches the word as plain text

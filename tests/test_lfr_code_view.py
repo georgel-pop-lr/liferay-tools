@@ -121,6 +121,7 @@ exit "${FAKE_LESS_EXIT:-0}"
 TMUX_STUB = """#!/bin/sh
 printf 'tmux %s\\n' "$*" >>"${FAKE_EVENTS}"
 [ "$1" = show-buffer ] && printf '%s' "${FAKE_BUFFER-}"
+[ "$1" = capture-pane ] && printf '%s\n' "${FAKE_SCREEN-}"
 exit 0
 """
 
@@ -1001,7 +1002,8 @@ class MarkerTest(LfrCodeViewTestCase):
 
 		self.assertEqual(0, result.returncode, result.stderr)
 
-		return read(self.shown)
+		# With s and x, the script writes the view in the background.
+		return read(self.shown) if os.path.exists(self.shown) else None
 
 	def test_render_with_no_marks_copies_the_view(self):
 		self.assertEqual(read(self.raw), self.run_mark("render"))
@@ -1052,30 +1054,61 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.assertEqual(read(self.raw), self.run_mark("clear"))
 		self.assertEqual("next=0\n", read(self.shown + ".marks"))
 
-	def test_add_makes_tmux_reload_less_and_search_the_marks(self):
-		self.run_mark("add", "alpha", "%9")
-		self.run_mark("add", "beta", "%9")
-		self.run_mark("add", "alpha", "%9")
-		self.run_mark("add", "beta", "%9")
+	def reload(self, *keys):
+		# = shows the line of the jump target (less -P=), and Ng goes back to it after R.
+		return ["tmux send -t %9 =", "tmux capture-pane -p -t %9", "tmux send -t %9 R",
+				"tmux send -t %9 -l 42g", *keys]
+
+	def wait_for_events(self, count):
+		# less runs the script of s and x, so the script goes on in the background.
+		for _ in range(50):
+			if os.path.exists(self.events_file) and len(read(self.events_file).splitlines()) >= count:
+				break
+
+			time.sleep(0.1)
+
+		return read(self.events_file).splitlines()
+
+	def test_add_makes_tmux_reload_less_at_the_same_line_and_search_the_marks(self):
+		screen = {"FAKE_SCREEN": "int alpha\nline 42  (press RETURN)"}
+
+		self.run_mark("add", "alpha", "%9", **screen)
+		self.run_mark("add", "beta", "%9", **screen)
+		self.run_mark("add", "alpha", "%9", **screen)
+		self.run_mark("add", "beta", "%9", **screen)
 
 		self.assertEqual(
-			["tmux send -t %9 R", "tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b",
-			 "tmux send -t %9 Enter Escape u",
-			 "tmux send -t %9 R", "tmux send -t %9 / C-k",
-			 "tmux send -t %9 -l -- \\balpha\\b|\\bbeta\\b", "tmux send -t %9 Enter Escape u",
-			 "tmux send -t %9 R", "tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\bbeta\\b",
-			 "tmux send -t %9 Enter Escape u",
-			 "tmux send -t %9 R", "tmux send -t %9 Escape U"],
+			self.reload("tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b",
+						"tmux send -t %9 Enter Escape u") +
+			self.reload("tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b|\\bbeta\\b",
+						"tmux send -t %9 Enter Escape u") +
+			self.reload("tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\bbeta\\b",
+						"tmux send -t %9 Enter Escape u") +
+			self.reload("tmux send -t %9 Escape U"),
 			read(self.events_file).splitlines())
+
+	def test_with_no_line_on_the_screen_the_reload_does_not_move(self):
+		self.run_mark("add", "alpha", "%9")
+
+		self.assertNotIn("tmux send -t %9 -l 42g", read(self.events_file).splitlines())
+		self.assertEqual("tmux send -t %9 R", read(self.events_file).splitlines()[2])
+
+	def test_clear_in_tmux_reloads_less_at_the_same_line(self):
+		self.run_mark("add", "alpha")
+		self.run_mark("clear", TMUX_PANE="%9", FAKE_SCREEN="line 42  (press RETURN)")
+
+		self.assertEqual(self.reload("tmux send -t %9 Escape U"), self.wait_for_events(5))
+		self.assertEqual("next=0\n", read(self.shown + ".marks"))
 
 	def test_buffer_marks_the_selected_text_in_the_pane_of_the_view(self):
-		self.run_mark("buffer", FAKE_BUFFER=" alpha\n", TMUX_PANE="%9")
+		self.run_mark("buffer", FAKE_BUFFER=" alpha\n", TMUX_PANE="%9", FAKE_SCREEN="line 42")
 
-		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
 		self.assertEqual(
-			["tmux show-buffer", "tmux send -t %9 R", "tmux send -t %9 / C-k",
-			 "tmux send -t %9 -l -- \\balpha\\b", "tmux send -t %9 Enter Escape u"],
-			read(self.events_file).splitlines())
+			["tmux show-buffer"] + self.reload(
+				"tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b",
+				"tmux send -t %9 Enter Escape u"),
+			self.wait_for_events(8))
+		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
 
 	def test_buffer_of_more_than_one_line_marks_nothing(self):
 		self.run_mark("render")
@@ -1086,6 +1119,7 @@ class MarkerTest(LfrCodeViewTestCase):
 
 	def test_a_second_buffer_or_set_keeps_the_mark(self):
 		self.run_mark("buffer", FAKE_BUFFER="alpha", TMUX_PANE="%9")
+		self.wait_for_events(7)
 		shown = read(self.shown)
 		os.remove(self.events_file)
 
@@ -1221,7 +1255,7 @@ class PageTest(LfrCodeViewTestCase):
 		keys = read(os.path.join(self.tmp, "lfr-code-view.tester.diff.lesskey"))
 
 		self.assertIn('s noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" buffer\\r\n', keys)
-		self.assertIn('x noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" clear\\r\\eUR\n', keys)
+		self.assertIn('x noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" clear\\r\n', keys)
 
 	def test_file_page_keeps_the_marks_after_an_edit(self):
 		result = self.bash(
@@ -1235,7 +1269,7 @@ class PageTest(LfrCodeViewTestCase):
 		self.assertEqual(
 			"\033[2m     4\033[0m \033[1;32m+\033[0mline \033[30;107m2\033[0m again", edited[4])
 		self.assertIn(
-			'x noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" clear\\r\\eUR\n',
+			'x noaction \\#^Psh "${LFR_CODE_VIEW_MARK}" clear\\r\n',
 			read(os.path.join(self.tmp, "lfr-code-view.tester.file.lesskey")))
 
 	def test_the_list_option_is_set_while_fzf_runs(self):
