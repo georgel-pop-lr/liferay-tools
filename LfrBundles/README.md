@@ -494,7 +494,7 @@ lfrBundles <name> -c -dbd pg-db
 
 ### Memory check and heap dumps
 
-The launcher refuses a start when less than `MIN_AVAILABLE_MEM_GB` (default 8) GB of RAM is available. It prints the free RAM and swap and the bundles that run now, and it changes nothing. Pass `--skip-memory-check` to start anyway. A start prints the free RAM and swap on its `Memory` line.
+The launcher refuses a start when less than `MIN_AVAILABLE_MEM_GB` (default 8) GB of RAM is available. It prints the free RAM and swap and the bundles that run now, and it changes nothing. Each bundle line gives the ticket of its worktree, and a gradlew, ant, or Playwright run in that worktree, so that the session of the bundle can decide fast. Pass `--skip-memory-check` to start anyway. A start prints the free RAM and swap on its `Memory` line.
 
 Each bundle writes a heap dump on an `OutOfMemoryError` to `HEAP_DUMP_DIR` (default `~/liferay/heapdumps`), as `java_pid<pid>.hprof`. A relative `HeapDumpPath` in an old `CATALINA_OPTS` put a 4 GB dump in the folder of the caller, often a repo root. Set both in `start-liferay.conf`.
 

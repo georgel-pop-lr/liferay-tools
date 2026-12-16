@@ -352,21 +352,43 @@ if [ "$SKIP_MEMORY_CHECK" != 1 ] &&
 	echo "Not started: only $MEM_AVAILABLE_GB GB of RAM is available, and a start needs $MIN_AVAILABLE_MEM_GB GB." >&2
 	echo "Swap: $MEM_SWAP_FREE_GB GB free of $MEM_SWAP_TOTAL_GB GB." >&2
 	echo "The bundles that run now:" >&2
+	# Say if a build or a test of the worktree of a bundle runs now. A bundle with
+	# work must not stop, and its session decides. Set on 2026-12-16.
+	_work() {
+		local _w _c
+		for _w in $(pgrep -f -- 'GradleWrapperMain|org\.apache\.tools\.ant\.launch|playwright' 2>/dev/null); do
+			case "$(readlink "/proc/$_w/cwd" 2>/dev/null)/" in
+				"$1"/*)
+					_c="$(tr '\0' ' ' <"/proc/$_w/cmdline" 2>/dev/null)"
+					case "$_c" in
+						*GradleWrapperMain*) echo "busy, gradlew" ;;
+						*org.apache.tools.ant.launch*) echo "busy, ant" ;;
+						*) echo "busy, playwright" ;;
+					esac
+					return ;;
+			esac
+		done
+		echo "no build or test"
+	}
 	_any=0
 	for _pid in $(pgrep -f -- '-Dcatalina.base=' 2>/dev/null); do
 		_base="$(tr '\0' '\n' <"/proc/$_pid/cmdline" 2>/dev/null |
 			sed -n 's/^-Dcatalina\.base=//p' | head -1)"
 		[ -n "$_base" ] || continue
-		printf '  PID %s, %s GB, up %s: %s\n' "$_pid" \
+		_root="$(dirname -- "$(dirname -- "$_base")")"
+		_key="$(basename -- "$_root" | grep -oE '[A-Z]+-[0-9]+' | head -1 || true)"
+		printf '  PID %s, %s GB, up %s, %s, %s: %s\n' "$_pid" \
 			"$(_mem_gb "$(ps -o rss= -p "$_pid" | tr -d ' ')")" \
-			"$(ps -o etime= -p "$_pid" | tr -d ' ')" "$(dirname -- "$_base")" >&2
+			"$(ps -o etime= -p "$_pid" | tr -d ' ')" "${_key:-no ticket}" \
+			"$(_work "$_root")" "$(dirname -- "$_base")" >&2
 		_any=1
 	done
 	[ "$_any" = 1 ] || echo "  none: other processes use the memory" >&2
 	echo "Nothing was changed. Stop a bundle that nothing needs, or pass --skip-memory-check." >&2
 	exit 1
 fi
-unset _any _pid _base
+unset _any _pid _base _root _key
+unset -f _work
 
 # Write a heap dump to one folder, with the PID in its name. A relative
 # HeapDumpPath (as in an old CATALINA_OPTS) puts a dump of 4 GB in the folder of

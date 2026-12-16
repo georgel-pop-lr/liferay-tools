@@ -2,9 +2,11 @@
 """Tests of the memory check and the heap dump folder of LfrBundles/start-liferay.sh.
 
 Each test runs the launcher on a fake bundle in a temporary folder, with a fake
-/proc/meminfo (_LFR_MEMINFO). The fake bundle has no server.xml, so a launch that
-passes the memory check stops at the Tomcat layout check, before it writes a file.
-No test starts a JVM. The launcher needs a PTY, so each test runs it in `script`.
+/proc/meminfo (_LFR_MEMINFO). Most fake bundles have no server.xml, so a launch
+that passes the memory check stops at the Tomcat layout check, before it writes a
+file. One test adds a server.xml and a catalina.sh stub, so the launch goes to its
+end. No test starts a JVM. The launcher needs a PTY, so each test runs it in
+`script`.
 
 The tests prove that:
 
@@ -12,12 +14,17 @@ The tests prove that:
   available, prints the free RAM and swap, and changes nothing,
 - --skip-memory-check skips the refusal,
 - a start with enough RAM passes the check, and makes the heap dump folder,
+- a full start prints the Memory line, and gives catalina.sh the dump folder
+  after an old relative HeapDumpPath, so the folder wins,
+- a refusal lists each running bundle with its PID, size, uptime, ticket,
+  build or test run, and path,
 - the check reads a decimal limit correctly in a locale with a decimal comma.
 
 Run: python3 /media/georgelpop/Data/liferay/repos/lfrTools/tests/test_start_liferay.py
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -97,6 +104,126 @@ class StartLiferayMemoryTest(unittest.TestCase):
 		self.assertNotIn("Not started", result.stdout)
 		self.assertIn("Tomcat layout looks wrong", result.stdout)
 		self.assertTrue(os.path.isdir(self.dumps))
+
+	def make_tomcat(self):
+		"""A server.xml and a catalina.sh stub that prints its CATALINA_OPTS, so
+		that a launch goes to its end and starts no JVM."""
+		tomcat = os.path.join(self.bundle, "tomcat-10.1.61")
+
+		os.makedirs(os.path.join(tomcat, "conf"))
+
+		with open(os.path.join(tomcat, "conf", "server.xml"), "w", encoding="utf-8") as file:
+			file.write(
+				'<?xml version="1.0" encoding="UTF-8"?>\n'
+				'<Server port="8005" shutdown="SHUTDOWN">\n'
+				'\t<Service name="Catalina">\n'
+				'\t\t<Connector port="8080" protocol="HTTP/1.1" redirectPort="8443" />\n'
+				'\t\t<Engine name="Catalina" defaultHost="localhost" />\n'
+				'\t</Service>\n'
+				'</Server>\n')
+
+		catalina = os.path.join(tomcat, "bin", "catalina.sh")
+
+		with open(catalina, "w", encoding="utf-8") as file:
+			file.write('#!/bin/sh\necho "STUB CATALINA_OPTS=$CATALINA_OPTS"\n')
+
+		os.chmod(catalina, 0o755)
+
+	def test_start_gives_the_dump_folder_and_the_memory_line(self):
+		self.make_tomcat()
+		self.write_meminfo(40 * 1048576, 3 * 1048576)
+
+		result = self.launch(CATALINA_OPTS="-XX:HeapDumpPath=heapdump.hprof")
+
+		# The status bar of the launcher puts escape codes before the line.
+		opts = re.findall(r"STUB CATALINA_OPTS=([^\r\n]*)", result.stdout)
+
+		self.assertEqual(len(opts), 1, result.stdout)
+
+		dump_paths = [
+			flag.split("=", 1)[1] for flag in opts[0].split()
+			if flag.startswith("-XX:HeapDumpPath=")]
+
+		# The JVM takes the last flag, so the folder must come after the old
+		# relative path.
+		self.assertEqual(dump_paths, ["heapdump.hprof", self.dumps + "/"])
+		self.assertIn("-XX:+HeapDumpOnOutOfMemoryError", opts[0])
+		self.assertIn(
+			"Memory         : 40.0 GB RAM and 3.0 GB swap free before this start",
+			result.stdout)
+		self.assertIn("Heap dumps     : " + self.dumps, result.stdout)
+		self.assertTrue(os.path.isdir(self.dumps))
+
+	def start_fake_bundle(self, worktree):
+		"""Start a process with a -Dcatalina.base argument, as a running Tomcat
+		has, in the bundles folder of <worktree>."""
+		bundles = os.path.join(self.root.name, worktree, "bundles")
+
+		process = subprocess.Popen([
+			sys.executable, "-c", "import time; time.sleep(60)",
+			"-Dcatalina.base=" + os.path.join(bundles, "tomcat-10.1.61")])
+
+		self.addCleanup(process.wait)
+		self.addCleanup(process.kill)
+
+		return process, bundles
+
+	def test_refusal_lists_the_bundles_that_run(self):
+		self.write_meminfo(4 * 1048576)
+
+		process, bundles = self.start_fake_bundle("liferay-portal-LPD-123-fix")
+
+		result = self.launch()
+
+		self.assertIn("The bundles that run now:", result.stdout)
+		self.assertRegex(
+			result.stdout,
+			r"  PID %d, [0-9]+\.[0-9] GB, up [0-9:]+, LPD-123, no build or test: "
+			r"%s\r?\n" % (process.pid, re.escape(bundles)))
+
+	def test_refusal_names_a_bundle_without_ticket(self):
+		self.write_meminfo(4 * 1048576)
+
+		process, bundles = self.start_fake_bundle("other-worktree")
+
+		result = self.launch()
+
+		self.assertIn(
+			"PID %d" % process.pid, result.stdout)
+		self.assertRegex(
+			result.stdout,
+			r"PID %d, [^\n]*, no ticket, no build or test: " % process.pid)
+
+	def test_refusal_names_the_test_run_of_a_bundle(self):
+		self.write_meminfo(4 * 1048576)
+
+		process, bundles = self.start_fake_bundle("liferay-portal-LPD-123-fix")
+
+		module = os.path.join(os.path.dirname(bundles), "portal", "modules", "a")
+
+		os.makedirs(module)
+
+		# A process in the worktree that looks like a gradlew test run.
+		run = subprocess.Popen(
+			[sys.executable, "-c", "import time; time.sleep(60)",
+			 "org.gradle.wrapper.GradleWrapperMain", "testIntegration"],
+			cwd=module)
+
+		self.addCleanup(run.wait)
+		self.addCleanup(run.kill)
+
+		result = self.launch()
+
+		self.assertRegex(
+			result.stdout, r"PID %d, [^\n]*, LPD-123, busy, gradlew: " % process.pid)
+
+	def test_refusal_without_bundles_names_other_processes(self):
+		self.write_meminfo(4 * 1048576)
+
+		result = self.launch()
+
+		if "  PID " not in result.stdout:
+			self.assertIn("none: other processes use the memory", result.stdout)
 
 	def test_decimal_limit_in_a_decimal_comma_locale(self):
 		self.write_meminfo(int(8.4 * 1048576))
