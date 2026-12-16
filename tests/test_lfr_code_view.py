@@ -123,6 +123,7 @@ exit "${FAKE_LESS_EXIT:-0}"
 # a test sees the order.
 TMUX_STUB = """#!/bin/sh
 printf 'tmux %s\\n' "$*" >>"${FAKE_EVENTS}"
+[ "$1" = list-buffers ] && printf '%s\n' "${FAKE_BUFFER_ID-buffer1 100}"
 [ "$1" = show-buffer ] && printf '%s' "${FAKE_BUFFER-}"
 [ "$1" = capture-pane ] && printf '%s\n' "${FAKE_SCREEN-}"
 exit 0
@@ -133,6 +134,8 @@ echo "$@" >"${FAKE_EDITOR_LOG}"
 """
 
 ESC = "\033"
+
+LIST_BUFFERS = "tmux list-buffers -F #{buffer_name} #{buffer_created}"
 
 
 def unfill(text):
@@ -1094,12 +1097,16 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.run_mark("add", "beta", "%9", **screen)
 
 		self.assertEqual(
+			[LIST_BUFFERS] +
 			self.reload("tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b",
 						"tmux send -t %9 Enter Escape u") +
+			[LIST_BUFFERS] +
 			self.reload("tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b|\\bbeta\\b",
 						"tmux send -t %9 Enter Escape u") +
+			[LIST_BUFFERS] +
 			self.reload("tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\bbeta\\b",
 						"tmux send -t %9 Enter Escape u") +
+			[LIST_BUFFERS] +
 			self.reload("tmux send -t %9 Escape U"),
 			read(self.events_file).splitlines())
 
@@ -1108,7 +1115,7 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.run_mark("add", "alpha", "%9")
 
 		self.assertNotIn("tmux send -t %9 -l 42g", read(self.events_file).splitlines())
-		self.assertEqual("tmux send -t %9 R", read(self.events_file).splitlines()[2])
+		self.assertEqual("tmux send -t %9 R", read(self.events_file).splitlines()[3])
 
 	def write_full_line(self):
 		# Each alpha takes about 20 bytes of the filler of its line.
@@ -1118,7 +1125,7 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.write_full_line()
 		self.run_mark("add", "alpha", "%9", FAKE_SCREEN="line 42  (press RETURN)")
 
-		self.assertEqual(self.jump(
+		self.assertEqual([LIST_BUFFERS] + self.jump(
 			"tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b",
 			"tmux send -t %9 Enter Escape u"), read(self.events_file).splitlines())
 
@@ -1143,28 +1150,45 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.run_mark("buffer", FAKE_BUFFER=" alpha\n", TMUX_PANE="%9", FAKE_SCREEN="line 42")
 
 		self.assertEqual(
-			["tmux show-buffer"] + self.reload(
+			[LIST_BUFFERS, "tmux show-buffer -b buffer1"] + self.reload(
 				"tmux send -t %9 / C-k", "tmux send -t %9 -l -- \\balpha\\b",
 				"tmux send -t %9 Enter Escape u"),
-			self.wait_for_events(5))
-		self.assertEqual("next=1\n0\talpha\n", read(self.shown + ".marks"))
+			self.wait_for_events(6))
+		self.assertEqual("next=1\nbuffer=buffer1 100\n0\talpha\n", read(self.shown + ".marks"))
 
 	def test_buffer_of_more_than_one_line_marks_nothing(self):
 		self.run_mark("render")
 		self.run_mark("buffer", FAKE_BUFFER="alpha\nbeta", TMUX_PANE="%9")
 
-		self.assertEqual(["tmux show-buffer"], read(self.events_file).splitlines())
+		self.assertEqual(
+			[LIST_BUFFERS, "tmux show-buffer -b buffer1"], read(self.events_file).splitlines())
 		self.assertEqual("next=0\n", read(self.shown + ".marks"))
 
 	def test_buffer_on_a_marked_word_removes_its_mark(self):
 		self.run_mark("render")
 		self.run_mark("buffer", FAKE_BUFFER="alpha", TMUX_PANE="%9")
-		self.wait_for_events(5)
+		self.wait_for_events(6)
+
+		self.run_mark("buffer", FAKE_BUFFER="alpha", FAKE_BUFFER_ID="buffer2 101", TMUX_PANE="%9")
+
+		self.assertEqual(
+			"next=1\nbuffer=buffer2 101\n", self.wait_for_marks("next=1\nbuffer=buffer2 101\n"))
+		self.assertEqual(unfill(read(self.raw)), self.view())
+
+	def test_buffer_that_a_mark_used_marks_nothing(self):
+		self.run_mark("render")
+		self.run_mark("add", "alpha", "%9")
+		marks = read(self.shown + ".marks")
+		open(self.events_file, "w").close()
 
 		self.run_mark("buffer", FAKE_BUFFER="alpha", TMUX_PANE="%9")
 
-		self.assertEqual("next=1\n", self.wait_for_marks("next=1\n"))
-		self.assertEqual(unfill(read(self.raw)), self.view())
+		used = [LIST_BUFFERS, "tmux show-buffer -b buffer1"]
+
+		self.assertEqual(used, self.wait_for_events(2))
+		time.sleep(0.3)
+		self.assertEqual(used, read(self.events_file).splitlines())
+		self.assertEqual(marks, read(self.shown + ".marks"))
 
 	def wait_for_marks(self, text):
 		for _ in range(50):
@@ -1182,7 +1206,7 @@ class MarkerTest(LfrCodeViewTestCase):
 		self.run_mark("add", "alph", "%9")
 
 		self.assertEqual("next=0\n", read(self.shown + ".marks"))
-		self.assertFalse(os.path.exists(self.events_file))
+		self.assertEqual([LIST_BUFFERS], read(self.events_file).splitlines())
 
 	def write_diff(self):
 		red, green, reset = ESC + "[31m", ESC + "[32m", ESC + "[m"

@@ -46,7 +46,8 @@ _lfrCodeViewHelp() {
 		newline). less reloads the file after the edit. In tmux, a double-click
 		on a word marks each occurrence in a color, and the marks of the words
 		before stay. Or select a word, then press s (or click mark). A
-		double-click or s on a marked word removes its mark, and x
+		double-click or s on a marked word removes its mark. s acts
+		only on a new selection. x
 		clears all the marks. n goes to the next marked word, m or N to the
 		previous one. p goes to a percent, such as 50p.
 
@@ -451,10 +452,23 @@ _lfrCodeViewMarker() {
 		my ($raw, $shown, $marks, $action, $word, $pane) = @ARGV;
 		my $from_less = $action eq 'buffer' || $action eq 'clear' || $action eq 'added';
 
+		# The tmux buffer of the last selection. A mark from tmux (a double-click,
+		# s, or mark) copies the selection into a new buffer, so the buffer tells
+		# if the selection is new.
+		my $top = '';
+		if ($action eq 'buffer' || ($action eq 'add' && defined $pane && $pane ne '')) {
+			($top) = `tmux list-buffers -F '#{buffer_name} #{buffer_created}' 2>/dev/null`;
+			$top //= '';
+			chomp $top;
+		}
+
 		# buffer marks the text that was selected last in tmux (key s), in the pane
-		# of the view. Text of more than one line marks nothing.
+		# of the view. Text of more than one line marks nothing. A selection that
+		# a mark used before marks nothing, so a second s does not undo the first.
 		if ($action eq 'buffer') {
-			$word = `tmux show-buffer 2>/dev/null`;
+			exit 0 if $top eq '';
+			my ($name) = split / /, $top;
+			$word = `tmux show-buffer -b '$name' 2>/dev/null`;
 			$word =~ s/^\s+|\s+$//g;
 			exit 0 if $word =~ /\n/;
 			$pane = $ENV{TMUX_PANE};
@@ -467,12 +481,17 @@ _lfrCodeViewMarker() {
 		my %index;
 		my $next = 0;
 		my $added = 0;
+		my $used = '';
 
 		if (open my $in, '<', $marks) {
 			while (<$in>) {
 				chomp;
 				if (/^next=(\d+)$/) {
 					$next = $1;
+					next;
+				}
+				if (/^buffer=(.*)$/) {
+					$used = $1;
 					next;
 				}
 				if (/^added=(\d)$/) {
@@ -486,6 +505,8 @@ _lfrCodeViewMarker() {
 		}
 
 		if ($action eq 'add') {
+			exit 0 if $from_less && $top eq $used;
+			$used = $top if $top ne '';
 			exit 0 if !defined $word || $word !~ /\S/;
 			if (exists $index{$word}) {
 				delete $index{$word};
@@ -626,6 +647,7 @@ _lfrCodeViewMarker() {
 		open my $out, '>', $marks or die "$marks: $!\n";
 		print $out "next=$next\n";
 		print $out "added=1\n" if $added;
+		print $out "buffer=$used\n" if $used ne '';
 		print $out "$index{$_}\t$_\n" for @words;
 		close $out;
 

@@ -207,6 +207,9 @@ match:
   that is not a whole word of the view, such as a part of a word.
 - A double-click, `s`, or `mark` on a marked word removes its mark. The next new word does
   not take its color: it gets the next color of the list.
+- `s` acts only on a new selection. If a mark used the selection before, `s`
+  does nothing. So a second `s` does not undo the first one. To remove the
+  mark, select the word again, then press `s`.
 - `n` goes to the next marked word, and `m` or `N` to the previous one, from
   each of the words.
 - `x` (or a click on `clear`) removes all the marks.
