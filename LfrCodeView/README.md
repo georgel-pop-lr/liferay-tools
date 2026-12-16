@@ -58,6 +58,13 @@ removed line has no number. The `@@` line of each hunk shows the path of the
 file, so you see the file of the hunk that you read. The number column has 7
 characters, so the tabs stay aligned.
 
+In tmux, the title of the pane shows the name of the file at the top of the
+diff, also in a long file. While less shows the diff, a small script reads the
+rows of the pane every 0.25 s. It finds the first row that is a whole line of
+the diff, and sets the pane option `@lfr_code_view_file` to the file of that
+line. The title of the pane in `~/.tmux.conf` shows that option. The rows of
+the commit message and the stat show the first file.
+
 ### The search input
 
 The search input of the picker searches the entries. From 3 characters, the 5

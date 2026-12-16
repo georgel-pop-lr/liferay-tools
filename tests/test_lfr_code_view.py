@@ -1018,6 +1018,62 @@ class CommitsTest(LfrCodeViewTestCase):
 		self.assertEqual("", self.bash("_lfrCodeViewCommits HEAD..HEAD").stdout)
 
 
+class WatcherTest(LfrCodeViewTestCase):
+
+	def setUp(self):
+		super().setUp()
+
+		self.view = os.path.join(self.root, "diff.view")
+		self.events_file = os.path.join(self.root, "events")
+
+		write(self.view, "".join(line + "\n" for line in [
+			"commit abc", " a.txt | 2 +-", " b.txt | 1 +",
+			ESC + "[1mdiff --git a/a.txt b/a.txt" + ESC + "[m", "--- a/a.txt", "+++ b/a.txt",
+			"@@ -1,2 +1,2 @@", "     1 \tone", "     2 +two",
+			"diff --git a/b.txt b/b.txt", "--- /dev/null", "+++ b/b.txt", "@@ -0,0 +1 @@",
+			"     1 +bee"]))
+
+	def watch(self, screen):
+		# The stub of tmux prints the screen for capture-pane. The last row is the
+		# prompt of less.
+		process = subprocess.Popen(
+			["bash", "-c", PRELUDE + 'perl "$(_lfrCodeViewWatcher)" "${VIEW}" %9'], cwd=self.repo,
+			env={**self.env(), "FAKE_EVENTS": self.events_file, "FAKE_SCREEN": screen + "\nline 1",
+				 "VIEW": self.view})
+		self.addCleanup(process.kill)
+
+		for _ in range(50):
+			if os.path.exists(self.events_file) and "@lfr_code_view_file" in read(self.events_file):
+				break
+
+			time.sleep(0.1)
+
+		os.remove(self.view)
+		process.wait(timeout=5)
+
+		return [line for line in read(self.events_file).splitlines() if "capture-pane" not in line]
+
+	def test_the_title_is_the_file_of_the_first_whole_line_of_the_screen(self):
+		self.assertEqual(
+			["tmux set -p -t %9 @lfr_code_view_file b.txt",
+			 "tmux set -p -t %9 -u @lfr_code_view_file"],
+			self.watch("+++ b/b.txt\n@@ -0,0 +1 @@"))
+
+	def test_a_tab_counts_as_the_spaces_that_less_shows(self):
+		self.assertEqual(
+			"tmux set -p -t %9 @lfr_code_view_file a.txt", self.watch("     1  one")[0])
+
+	def test_the_rows_of_the_commit_message_belong_to_the_first_file(self):
+		self.assertEqual(
+			"tmux set -p -t %9 @lfr_code_view_file a.txt", self.watch("commit abc\n a.txt | 2 +-")[0])
+
+	def test_a_wrapped_row_on_top_belongs_to_the_line_before(self):
+		# The first row is the end of the last line of a.txt.
+		self.assertEqual(
+			"tmux set -p -t %9 @lfr_code_view_file a.txt",
+			self.watch("wo end of a long line\ndiff --git a/b.txt b/b.txt")[0])
+
+
 class MarkerTest(LfrCodeViewTestCase):
 	"""The perl script that colors the marked words of a view."""
 

@@ -751,6 +751,101 @@ _lfrCodeViewMarkKeys() {
 		'x noaction \#^Psh "${LFR_CODE_VIEW_MARK}" clear\r'
 }
 
+# Echo the path of a perl script that shows the file at the top of a diff in the
+# title of the tmux pane, while less shows the diff. Its arguments are the view
+# and the pane. Every 0.25 s it reads the rows of the pane and finds the first
+# row that is a whole line of the view (a long line wraps, so its next rows are
+# not). The rows of the stat and the commit message belong to the first file.
+# It sets the pane option @lfr_code_view_file, which the title of the pane in
+# ~/.tmux.conf shows. When the view is removed (less quits), it unsets the
+# option and stops.
+_lfrCodeViewWatcher() {
+	local file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.watch.pl"
+
+	command -v perl >/dev/null 2>&1 || return 1
+
+	cat >"${file}" 2>/dev/null <<-'EOF' || return 1
+		use strict;
+		use warnings;
+		use Time::HiRes qw(sleep);
+
+		my ($view, $pane) = @ARGV;
+		my ($stamp, $shown, $last, @path, %at) = ('', '', 0);
+
+		# The text of each line as less shows it: no colors, the tabs as spaces.
+		sub plain {
+			my $text = shift;
+			$text =~ s/\e\[[0-9;]*[mK]//g;
+			$text =~ s/\n\z//;
+			1 while $text =~ s/^([^\t]*)\t/$1 . ' ' x (8 - length($1) % 8)/e;
+			$text =~ s/\s+$//;
+			return $text;
+		}
+
+		sub load {
+			open my $in, '<', $view or return;
+			my @lines = <$in>;
+			close $in;
+			(@path, %at) = ();
+			my ($file, $first, @start) = ('', '');
+			for my $i (0 .. $#lines) {
+				my $text = plain($lines[$i]);
+				push @{$at{$text}}, $i;
+				if ($text =~ m{^diff --git a/.* b/(.+)$}) {
+					$file = $1;
+					push @start, $i;
+				}
+				elsif ($text =~ m{^\+\+\+ b/(.+)$} || ($text =~ m{^--- a/(.+)$} && $file eq '')) {
+					$file = $1;
+				}
+				$path[$i] = $file;
+				$first = $file if $first eq '' && $file ne '';
+			}
+			# A file takes its name from the +++ line, after its diff --git line.
+			for my $n (0 .. $#start) {
+				my $end = $n < $#start ? $start[$n + 1] - 1 : $#lines;
+				my $name = $path[$end];
+				$path[$_] = $name for $start[$n] .. $end;
+			}
+			$path[$_] = $first for grep { $path[$_] eq '' } 0 .. $#lines;
+		}
+
+		sub title {
+			my $name = shift;
+			return if $name eq $shown;
+			system 'tmux', 'set', '-p', '-t', $pane, ($name eq '' ? ('-u', '@lfr_code_view_file') : ('@lfr_code_view_file', $name));
+			$shown = $name;
+		}
+
+		while (1) {
+			sleep 0.25;
+			last if !-e $view;
+			my @stat = stat $view;
+			my $now = "$stat[9] $stat[7]";
+			if ($now ne $stamp) {
+				$stamp = $now;
+				load();
+			}
+			my @rows = `tmux capture-pane -p -t '$pane' 2>/dev/null`;
+			pop @rows;
+			for my $r (0 .. $#rows) {
+				(my $row = $rows[$r]) =~ s/\s+$//;
+				next if $row eq '' || !$at{$row};
+				# A line that the view has more than once: the one nearest to the
+				# line before.
+				my ($i) = sort { abs($a - $last) <=> abs($b - $last) } @{$at{$row}};
+				$last = $i;
+				# Row 0 is the line i, or a part of a line before i.
+				title($path[$r ? ($i > 0 ? $i - 1 : 0) : $i] // '') if -e $view;
+				last;
+			}
+		}
+		title('');
+	EOF
+
+	printf '%s\n' "${file}"
+}
+
 # Set the pane options of a view while less runs: @lfr_code_view_view, and
 # @lfr_code_view_mark with the script of the marks ($1). With no argument,
 # unset both. Outside tmux, do nothing.
@@ -782,7 +877,7 @@ _lfrCodeViewEditor() {
 # Page one entry's diff, with the keys on the bottom line. Returns 0 to
 # stay in the loop (b), 1 to leave (q), 3 to open a file of the entry (o).
 _lfrCodeViewPage() {
-	local value="${1}" base="${2}" keys map edit marker diff status
+	local value="${1}" base="${2}" keys map edit marker diff status watcher
 	local editor
 
 	editor="$(_lfrCodeViewEditor)"
@@ -814,6 +909,11 @@ _lfrCodeViewPage() {
 		# sends b for Esc and for a click on "back" in the bottom line. The pane
 		# option @lfr_code_view_mark gives tmux the script of the marks.
 		_lfrCodeViewPaneOptions "${diff}.view.mark"
+
+		# In tmux, the title of the pane shows the file at the top of the diff.
+		if [ -n "${TMUX_PANE}" ] && watcher="$(_lfrCodeViewWatcher)"; then
+			(perl "${watcher}" "${diff}.view" "${TMUX_PANE}" </dev/null >/dev/null 2>&1 &)
+		fi
 		LESSKEYIN="${keys}" LFR_CODE_VIEW_DIFF="${diff}.view" LFR_CODE_VIEW_EDIT="${edit}" \
 			LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_MAP="${map}" \
 			LFR_CODE_VIEW_MARK="${diff}.view.mark" LFR_CODE_VIEW_TOP="$(git rev-parse --show-toplevel)" \
