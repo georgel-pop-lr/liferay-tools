@@ -882,10 +882,11 @@ _lfrCodeViewPage() {
 
 	editor="$(_lfrCodeViewEditor)"
 
-	# The keys are on the bottom line, the percent first, as many as fit.
+	# The keys are on the bottom line, the percent first, as many as fit. s and x
+	# come before the keys of less (/, n, m), so a pane of 105 columns shows them.
 	local toolbar
 
-	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 'o open file' 'a added only' '/ search' 'n next' 'm|N prev' 's|double-click mark' 'x clear')"
+	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 'o open' 'a added' 's mark' 'x clear' '/ search' 'n next' 'm|N prev')"
 
 	# v runs the editor on the file and the line of the top line of the screen
 	# (%lt), and the mark z keeps the place. The paths come in the environment: in
@@ -991,7 +992,7 @@ _lfrCodeViewFilePage() {
 	local toolbar
 	local -a jump=()
 
-	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' '/ search' 'n next' 'm|N prev' 's|double-click mark' 'x clear')"
+	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 's mark' 'x clear' '/ search' 'n next' 'm|N prev')"
 
 	[ -n "${end}" ] && [ "${end}" -lt "${start}" ] && end="${start}"
 

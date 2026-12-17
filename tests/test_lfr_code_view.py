@@ -1467,12 +1467,25 @@ class PageTest(LfrCodeViewTestCase):
 		log = read(os.path.join(self.root, "less.log"))
 		diff = read(os.path.join(self.root, "less.log.file")).splitlines()
 
+		# Without a terminal the width is 80: x and the keys of less after it do
+		# not fit, but n does.
 		self.assertIn(
 			"ARG -P?pB%pB\\%:-." + buttons(
-				"esc|b back", "v edit", "q quit", "o open file", "a added only",
+				"esc|b back", "v edit", "q quit", "o open", "a added", "s mark",
 				"n next") + "\n",
 			log)
 		self.assertIn("commit " + self.sha, diff[0])
+
+	def test_a_pane_of_105_columns_shows_s_and_x(self):
+		self.bash(
+			'_lfrCodeViewWidth() { echo 105; }; _lfrCodeViewPage "commit:${SHA}" ""',
+			{"FAKE_LESS_EXIT": "98", "SHA": self.sha})
+
+		self.assertIn(
+			"ARG -P?pB%pB\\%:-." + buttons(
+				"esc|b back", "v edit", "q quit", "o open", "a added", "s mark",
+				"x clear", "/ search", "n next") + "\n",
+			read(os.path.join(self.root, "less.log")))
 
 	def events(self, script, tmux_pane="%9"):
 		# The pane option of tmux is set while less or fzf runs, and only in tmux.
@@ -1593,7 +1606,10 @@ class PageTest(LfrCodeViewTestCase):
 		self.assertIn("ARG --header=1", log)
 		self.assertIn("ARG +3g", log)
 		self.assertIn(
-			"ARG -P?pB%pB\\%:-." + buttons("esc|b back", "v edit", "q quit"), log)
+			"ARG -P?pB%pB\\%:-." + buttons(
+				"esc|b back", "v edit", "q quit", "s mark", "x clear", "/ search") +
+			"\n",
+			log)
 
 		view = read(os.path.join(self.root, "less.log.file")).splitlines()
 

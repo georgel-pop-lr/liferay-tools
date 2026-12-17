@@ -116,12 +116,12 @@ Each key shows as two buttons, as in the tmux bar: the keys on yellow, such as
 the prompt).
 
 In tmux the keys of the bottom line are clickable: a click on a key pushes it
-(`back`, `edit`, `quit`, `open file`, `added only`, `search`, `next`, `prev`, `mark`, `clear`). `Esc` also goes
+(`back`, `edit`, `quit`, `open`, `added`, `mark`, `clear`, `search`, `next`, `prev`). `Esc` also goes
 back to the list. tmux does both while a view of lfrCodeView runs (pane option
 `@lfr_code_view_view`), and only when the bottom line shows the keys: at a
 prompt of less, such as `/` search, `Esc` stays `Esc`. In the same way, tmux
 runs the script of the marks for `s`, `x`, and `a`, and for a click on `mark`,
-`clear`, and `added only`. A lesskey command would make less leave its screen
+`clear`, and `added`. A lesskey command would make less leave its screen
 to run the script, so the shell screen would show for a moment. A lesskey binding cannot
 give `Esc` alone, because the arrow keys also start with `Esc`.
 
@@ -260,7 +260,7 @@ less, and the double-click stops working.
 
 ## Only the added code
 
-In a diff, press `a` (or click `added only`) to hide the removed lines (`-`).
+In a diff, press `a` (or click `added`) to hide the removed lines (`-`).
 The view then shows the code as it is now. Press `a` again to show the removed
 lines. The view stays at the same line. A removed line at the top goes to the
 line after it. The marks stay. `v` still opens the right line: the edit script
