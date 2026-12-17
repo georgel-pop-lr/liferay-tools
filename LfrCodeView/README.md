@@ -152,7 +152,9 @@ other pager the same choice is asked as a one-key prompt right after it exits
 stdin the loop just ends).
 
 Rebinding the left arrow costs only left horizontal scrolling, which wrapped
-diffs do not use, and `ESC-(` still does it.
+diffs do not use, and `ESC-(` still does it. The right arrow does nothing in a
+view: its scroll to the right left the short lines of a wrapped diff empty, and
+the left arrow could not undo it. `ESC-)` still scrolls to the right.
 
 On the `less`-582 path the pager runs without `-F` on purpose, so a diff that
 fits on one screen still waits, and without `-X`, so closing it clears the diff

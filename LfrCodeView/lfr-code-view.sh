@@ -84,6 +84,7 @@ _lfrCodeViewHelp() {
 		  in the list   up/down move    right or enter view
 		                esc or ctrl-c quit, and q in an empty search input
 		  in a diff     left, esc, or b back to the list    q quit
+		                right does nothing (ESC-) scrolls to the right)
 		                v edit the file of the top line of the screen, at
 		                that line (a line of the stat opens the first change
 		                of its file, another header line the first change
@@ -205,10 +206,13 @@ _lfrCodeViewKeys() {
 	# only left horizontal scrolling, which diffs (wrapped by default) do not use,
 	# and ESC-( still does that. m goes to the previous match, as N does: m is
 	# next to n. m was "set a mark", which the views do not need (v sets its mark
-	# with set-mark). p and % still go to a percent. Rewritten every time, so an older file from a previous
-	# version cannot linger.
+	# with set-mark). p and % still go to a percent. The right arrow (\kr, ESC [ C)
+	# does nothing: it scrolled half a screen to the right, so the short lines of a
+	# wrapped diff went empty, and the left arrow goes back, so it could not undo
+	# that. ESC-) still scrolls to the right. Rewritten every time, so an older file
+	# from a previous version cannot linger.
 	file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.${name}"
-	printf '#command\nb quit b\n\\kl quit b\n\\e[D quit b\nm reverse-search\n%s' "${extra}" >"${file}" 2>/dev/null || return 1
+	printf '#command\nb quit b\n\\kl quit b\n\\e[D quit b\n\\kr noaction\n\\e[C noaction\nm reverse-search\n%s' "${extra}" >"${file}" 2>/dev/null || return 1
 
 	printf '%s\n' "${file}"
 }
