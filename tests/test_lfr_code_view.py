@@ -980,6 +980,78 @@ class PromptTest(LfrCodeViewTestCase):
 			"?pB%pB\\%:-." + buttons(*keys[:4] + ["q quit"]), prompt)
 
 
+class ToolbarTest(LfrCodeViewTestCase):
+
+	KEYS = ["esc|b back", "q quit", "x clear", "n next"]
+
+	def setUp(self):
+		super().setUp()
+
+		self.file = os.path.join(self.tmp, "view.toolbar")
+		self.events_file = os.path.join(self.root, "events")
+
+		result = subprocess.run(
+			["bash", "-c", PRELUDE + '_lfrCodeViewToolbarFile "$@" </dev/null', "bash",
+			 self.file, *self.KEYS],
+			capture_output=True, cwd=self.repo, env=self.env(), text=True, timeout=60)
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.prompt = result.stdout.rstrip("\n")
+
+	def resize(self, width, screen):
+		# tmux runs the script with the width and the pane. The stub of tmux
+		# prints the screen for capture-pane: the last row is the prompt of less.
+		result = subprocess.run(
+			["sh", self.file, str(width), "%9"], capture_output=True,
+			env={**self.env(), "FAKE_EVENTS": self.events_file, "FAKE_SCREEN": screen},
+			text=True, timeout=60)
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		if not os.path.exists(self.events_file):
+			return []
+
+		return read(self.events_file).splitlines()
+
+	def test_the_prompt_fits_the_width_of_now(self):
+		# Without a terminal the width is 80, and all 4 keys fit.
+		self.assertEqual("?pB%pB\\%:-." + buttons(*self.KEYS), self.prompt)
+		self.assertEqual("80\n", read(self.file + ".width"))
+
+	def test_a_new_width_gives_less_the_keys_that_fit(self):
+		events = self.resize(30, "line 1\n1%  esc|b  back   q  quit   x  clear   n  next  ")
+
+		self.assertEqual("tmux capture-pane -p -t %9", events[0])
+
+		# A width of 30 has room for the percent, esc|b back, and q quit only. Each
+		# Escape of the colors goes after Ctrl+V.
+		parts = ("?pB%pB\\%:-." + buttons("esc|b back", "q quit")).split(ESC)
+		sends = ["send -t %9 -l -- -P"] + ["send -t %9 -l -- " + parts[0]]
+
+		for part in parts[1:]:
+			sends += ["send -t %9 C-v Escape", "send -t %9 -l -- " + part]
+
+		self.assertEqual(["tmux " + " ; ".join(sends + ["send -t %9 Enter"])], events[1:])
+		self.assertEqual("30\n", read(self.file + ".width"))
+
+	def test_a_cut_prompt_still_ends_with_a_key(self):
+		# A narrow pane cuts the start of the prompt, but the end stays.
+		events = self.resize(30, "lear   n  next  ")
+
+		self.assertEqual(2, len(events))
+		self.assertEqual("30\n", read(self.file + ".width"))
+
+	def test_the_same_width_does_nothing(self):
+		self.assertEqual([], self.resize(80, "1%  esc|b  back   n  next"))
+
+	def test_a_prompt_of_less_does_nothing(self):
+		# At / search, the bottom line is the search text, not the keys.
+		# The script looks 10 times, as less can draw the line later.
+		self.assertEqual(
+			["tmux capture-pane -p -t %9"] * 10, self.resize(30, "line 1\n/search"))
+		self.assertEqual("80\n", read(self.file + ".width"))
+
+
 class HeaderTest(LfrCodeViewTestCase):
 
 	def test_a_long_path_folds_to_rows_of_the_width(self):
@@ -1507,9 +1579,12 @@ class PageTest(LfrCodeViewTestCase):
 		self.assertTrue(mark.endswith(".mark"), mark)
 		self.assertEqual(
 			["tmux set -p -t %9 @lfr_code_view_view 1",
-			 "tmux set -p -t %9 @lfr_code_view_mark " + mark, "less",
+			 "tmux set -p -t %9 @lfr_code_view_mark " + mark,
+			 "tmux set -p -t %9 @lfr_code_view_toolbar " + mark[:-len(".mark")] + ".toolbar",
+			 "less",
 			 "tmux set -p -u -t %9 @lfr_code_view_view",
-			 "tmux set -p -u -t %9 @lfr_code_view_mark"],
+			 "tmux set -p -u -t %9 @lfr_code_view_mark",
+			 "tmux set -p -u -t %9 @lfr_code_view_toolbar"],
 			events)
 
 	def test_the_view_options_are_set_while_less_shows_a_diff(self):

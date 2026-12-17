@@ -107,7 +107,9 @@ Each view carries its keys, so there is nothing to remember. The keys of a diff
 or a file sit on the bottom line of the view, after the percent of the view.
 less has only one line for its prompt and does not wrap it, so the view shows
 only the keys that fit the width of the screen, in the order of use (`b`, `v`,
-`q` first). The width is read when the view opens.
+`q` first). The width is read when the view opens. In tmux, after a split, a zoom,
+or a resize, the keys change to fit the new width of the pane (pane option
+`@lfr_code_view_toolbar`, and the `window-layout-changed` hook of `~/.tmux.conf`).
 
 The keys of the lists (their footers and the more row) show the same buttons.
 A click on a button of a footer does what its key does (`fzf` `click-footer`).

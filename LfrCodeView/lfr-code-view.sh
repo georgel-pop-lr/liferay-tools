@@ -76,7 +76,8 @@ _lfrCodeViewHelp() {
 
 		The keys of the list sit on its bottom border. The keys of a view sit on
 		its bottom line, after the percent, as many as fit the width of the
-		screen, in the order of use. In tmux a click on a key of the bottom
+		screen, in the order of use. In tmux they fit the pane again after a
+		split, a zoom, or a resize. In tmux a click on a key of the bottom
 		line pushes that key. The file view shows the whole path of the
 		file on top. The arrows drive the whole thing:
 
@@ -310,28 +311,102 @@ _lfrCodeViewFooterClick() {
 	printf '%s\n' 'click-footer:transform:case "${FZF_CLICK_FOOTER_WORD}" in "↑"|up) echo up ;; "↓"|down) echo down ;; "→|enter"|view) [ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept ;; "←|esc"|"esc|q"|quit) echo abort ;; esac'
 }
 
+# Echo the path of a sh script that fits the keys of a view to a width. Its
+# arguments are the width, a pane, the file of the width, and the keys. Each key
+# is "keys label", such as "esc|b back", drawn as _lfrCodeViewButtons draws it.
+# With no pane, it echoes the prompt of less: the percent, then each key that
+# fits the width, in that order. less has one line for the prompt, with no wrap,
+# and when the line is too long it cuts the start, so the percent and b would be
+# lost. A key that does not fit is left out. With a pane, it gives the prompt to
+# the less of the pane (-P), so the keys fit the pane after a split, a zoom, or a
+# resize. It does that only if the width changed, and only if the bottom line
+# ends with a key within 1 s, so not at a prompt of less, such as / search.
+# Ctrl+V lets the Escape of the colors into the prompt.
+_lfrCodeViewToolbar() {
+	local file="${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.toolbar.sh"
+
+	cat >"${file}" 2>/dev/null <<-'EOF' || return 1
+		width="$1" pane="$2" state="$3"
+		shift 3
+		esc="$(printf '\033')"
+		prompt='?pB%pB\%:-.'
+		used=4
+
+		for key in "$@"; do
+			keys="${key%% *}"
+			label="${key#* }"
+
+			# A space, then " keys " and " label ".
+			[ $((used + 5 + ${#keys} + ${#label})) -lt "$width" ] || continue
+			prompt="$prompt $esc[1;30;43m $keys $esc[0;97;100m $label $esc[0m"
+			used=$((used + 5 + ${#keys} + ${#label}))
+		done
+
+		if [ -z "$pane" ]; then
+			printf '%s\n' "$prompt"
+			exit 0
+		fi
+
+		[ "$(cat "$state" 2>/dev/null)" = "$width" ] && exit 0
+
+		# tmux runs the script before less draws the bottom line again, so look a
+		# few times.
+		shown=
+		tries=0
+
+		while [ -z "$shown" ] && [ "$tries" -lt 10 ]; do
+			[ "$tries" -gt 0 ] && sleep 0.1
+			tries=$((tries + 1))
+			line="$(tmux capture-pane -p -t "$pane" 2>/dev/null | tail -n 1 | sed 's/ *$//')"
+
+			for key in "$@"; do
+				case "$line" in *" ${key#* }") shown=1 ;; esac
+			done
+		done
+
+		[ -n "$shown" ] || exit 0
+
+		printf '%s\n' "$width" >"$state"
+		set -- send -t "$pane" -l -- -P
+		rest="$prompt"
+
+		while :; do
+			part="${rest%%"$esc"*}"
+			[ -n "$part" ] && set -- "$@" \; send -t "$pane" -l -- "$part"
+			[ "$part" = "$rest" ] && break
+			set -- "$@" \; send -t "$pane" C-v Escape
+			rest="${rest#*"$esc"}"
+		done
+
+		tmux "$@" \; send -t "$pane" Enter
+	EOF
+
+	printf '%s\n' "${file}"
+}
+
 # Echo the prompt of less for a view: the percent, then each key of $@ that
-# fits the width of the screen, in that order. Each argument is "keys label",
-# such as "esc|b back", drawn by _lfrCodeViewButtons.
-# less has one line for the prompt, with no wrap, and when the line is too long
-# it cuts the start, so the percent and b would be lost. A key that does not
-# fit is left out.
+# fits the width of the screen, in that order (see _lfrCodeViewToolbar).
 _lfrCodeViewPrompt() {
-	local width prompt='?pB%pB\%:-.' used=4 key keys label
+	local script
 
+	script="$(_lfrCodeViewToolbar)" || return 1
+	sh "${script}" "$(_lfrCodeViewWidth)" "" "" "$@"
+}
+
+# Write the script $1 that gives the keys of $@ to the less of a pane, after a
+# split, a zoom, or a resize, and echo the prompt for the width of now. Its
+# arguments are the width and the pane. The width of now goes in $1.width.
+_lfrCodeViewToolbarFile() {
+	local file="${1}" script width
+
+	shift
+	script="$(_lfrCodeViewToolbar)" || return 1
 	width="$(_lfrCodeViewWidth)"
-
-	for key in "$@"; do
-		keys="${key%% *}"
-		label="${key#* }"
-
-		# A space, then " keys " and " label ".
-		[ $((used + 5 + ${#keys} + ${#label})) -lt "${width}" ] || continue
-		prompt="${prompt} $(_lfrCodeViewButtons "${key}")"
-		used=$((used + 5 + ${#keys} + ${#label}))
-	done
-
-	printf '%s\n' "${prompt}"
+	printf 'exec sh %q "$1" "$2" %q' "${script}" "${file}.width" >"${file}"
+	printf ' %q' "$@" >>"${file}"
+	printf '\n' >>"${file}"
+	printf '%s\n' "${width}" >"${file}.width"
+	sh "${script}" "${width}" "" "" "$@"
 }
 
 # Write the path $2 to the file $1, in reverse video, cut into rows that fit the
@@ -846,18 +921,21 @@ _lfrCodeViewWatcher() {
 	printf '%s\n' "${file}"
 }
 
-# Set the pane options of a view while less runs: @lfr_code_view_view, and
-# @lfr_code_view_mark with the script of the marks ($1). With no argument,
-# unset both. Outside tmux, do nothing.
+# Set the pane options of a view while less runs: @lfr_code_view_view,
+# @lfr_code_view_mark with the script of the marks ($1), and
+# @lfr_code_view_toolbar with the script that fits the keys to the pane ($2).
+# With no argument, unset all three. Outside tmux, do nothing.
 _lfrCodeViewPaneOptions() {
 	[ -n "${TMUX_PANE}" ] || return 0
 
 	if [ -n "${1:-}" ]; then
 		tmux set -p -t "${TMUX_PANE}" @lfr_code_view_view 1 2>/dev/null
 		tmux set -p -t "${TMUX_PANE}" @lfr_code_view_mark "${1}" 2>/dev/null
+		tmux set -p -t "${TMUX_PANE}" @lfr_code_view_toolbar "${2}" 2>/dev/null
 	else
 		tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_view 2>/dev/null
 		tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_mark 2>/dev/null
+		tmux set -p -u -t "${TMUX_PANE}" @lfr_code_view_toolbar 2>/dev/null
 	fi
 	return 0
 }
@@ -885,8 +963,7 @@ _lfrCodeViewPage() {
 	# The keys are on the bottom line, the percent first, as many as fit. s and x
 	# come before the keys of less (/, n, m), so a pane of 105 columns shows them.
 	local toolbar
-
-	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 'o open' 'a added' 's mark' 'x clear' '/ search' 'n next' 'm|N prev')"
+	local -a buttons=('esc|b back' 'v edit' 'q quit' 'o open' 'a added' 's mark' 'x clear' '/ search' 'n next' 'm|N prev')
 
 	# v runs the editor on the file and the line of the top line of the screen
 	# (%lt), and the mark z keeps the place. The paths come in the environment: in
@@ -901,6 +978,7 @@ _lfrCodeViewPage() {
 		diff="$(mktemp "${TMPDIR:-/tmp}/lfr-code-view.${USER:-user}.diff.XXXXXX")"; then
 		_lfrCodeViewDiff "${value}" "${base}" >"${diff}"
 		_lfrCodeViewMarks "${marker}" "${diff}" "${diff}.view"
+		toolbar="$(_lfrCodeViewToolbarFile "${diff}.view.toolbar" "${buttons[@]}")"
 
 		# No -F: a diff that fits one screen must still wait, or there is nowhere to
 		# press b. No -X either, so the diff is cleared and the list comes back clean.
@@ -908,8 +986,9 @@ _lfrCodeViewPage() {
 		# the foreground process of the pane: the tmux double-click checks for it.
 		# While less runs, the pane option @lfr_code_view_view is set: tmux then
 		# sends b for Esc and for a click on "back" in the bottom line. The pane
-		# option @lfr_code_view_mark gives tmux the script of the marks.
-		_lfrCodeViewPaneOptions "${diff}.view.mark"
+		# option @lfr_code_view_mark gives tmux the script of the marks, and
+		# @lfr_code_view_toolbar the script that fits the keys after a resize.
+		_lfrCodeViewPaneOptions "${diff}.view.mark" "${diff}.view.toolbar"
 
 		# In tmux, the title of the pane shows the file at the top of the diff.
 		if [ -n "${TMUX_PANE}" ] && watcher="$(_lfrCodeViewWatcher)"; then
@@ -922,7 +1001,8 @@ _lfrCodeViewPage() {
 		status="$?"
 		_lfrCodeViewPaneOptions
 
-		rm -f -- "${diff}" "${diff}.view" "${diff}.view.marks" "${diff}.view.mark"
+		rm -f -- "${diff}" "${diff}.view" "${diff}.view.marks" "${diff}.view.mark" \
+			"${diff}.view.toolbar" "${diff}.view.toolbar.width"
 
 		case "${status}" in
 		98) return 0 ;;
@@ -990,9 +1070,7 @@ _lfrCodeViewFilePage() {
 
 	editor="$(_lfrCodeViewEditor)"
 	local toolbar
-	local -a jump=()
-
-	toolbar="$(_lfrCodeViewPrompt 'esc|b back' 'v edit' 'q quit' 's mark' 'x clear' '/ search' 'n next' 'm|N prev')"
+	local -a jump=() buttons=('esc|b back' 'v edit' 'q quit' 's mark' 'x clear' '/ search' 'n next' 'm|N prev')
 
 	[ -n "${end}" ] && [ "${end}" -lt "${start}" ] && end="${start}"
 
@@ -1027,8 +1105,9 @@ _lfrCodeViewFilePage() {
 		sh "${render}"
 		_lfrCodeViewMarks "${marker}" "${view}.raw" "${view}"
 		printf 'sh %q render\n' "${view}.mark" >>"${render}"
+		toolbar="$(_lfrCodeViewToolbarFile "${view}.toolbar" "${buttons[@]}")"
 
-		_lfrCodeViewPaneOptions "${view}.mark"
+		_lfrCodeViewPaneOptions "${view}.mark" "${view}.toolbar"
 		(
 			cd "${top}" || exit 1
 			LESSKEYIN="${keys}" LFR_CODE_VIEW_EDITOR="${editor}" LFR_CODE_VIEW_PATH="${path}" \
@@ -1038,7 +1117,8 @@ _lfrCodeViewFilePage() {
 		status="$?"
 		_lfrCodeViewPaneOptions
 
-		rm -f -- "${view}" "${view}.raw" "${view}.git" "${view}.marks" "${view}.mark" "${render}"
+		rm -f -- "${view}" "${view}.raw" "${view}.git" "${view}.marks" "${view}.mark" "${render}" \
+			"${view}.toolbar" "${view}.toolbar.width"
 
 		[ "${status}" = "98" ] && return 0
 		return 1
