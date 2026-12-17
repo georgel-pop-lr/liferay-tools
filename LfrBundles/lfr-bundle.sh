@@ -524,7 +524,9 @@ _lfrBundleWatch() {
 		fi
 
 		if [ -n "${port}" ]; then
-			code="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "http://localhost:${port}/" 2>/dev/null)"
+			# /robots.txt, not /: a page that fails to render logs an ERROR on
+			# each check, and LogAssertionTestRule fails the test that runs.
+			code="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "http://localhost:${port}/robots.txt" 2>/dev/null)"
 
 			if [ "${code}" = 200 ]; then
 				bad_http=0

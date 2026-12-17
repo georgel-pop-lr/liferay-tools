@@ -252,12 +252,14 @@ silent on a broken bundle until the timeout. While HTTP is not 200, it prints a
 `still waiting` line with the HTTP code every 5 minutes. Run it in a Monitor.
 
 `lfrBundles watch` checks a running bundle every `--interval` seconds (default
-30). One check takes about 0.2 s: `kill -0` on the JVM, one `curl`, one `jstat`
+30). One check takes about 0.2 s: `kill -0` on the JVM, one `curl` of
+`/robots.txt`, one `jstat`
 (from the JDK of the JVM), and the new lines of the liferay log. It is silent
 while the bundle is healthy. It prints one `WARN` line when HTTP is not 200 for
 two checks in a row, or when the heap old generation is above 90% while full GCs
 go up. It prints a `FAILED` line for each new `OutOfMemoryError` or `FATAL` in the
-log. It exits 1 when the JVM exits. Start it in a Monitor after each bundle start,
+log. It exits 1 when the JVM exits. It does not check `/`: if the home page fails
+to render, each check logs an ERROR, and an integration test that runs fails. Start it in a Monitor after each bundle start,
 so that a bad bundle shows in 30 s, not at the end of a long test run.
 
 `lfrBundles cd` jumps into the bundle to edit `portal-ext.properties`, read
