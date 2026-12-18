@@ -356,7 +356,21 @@ _lfrWorktreeCopyBundle() {
 	src_bundle="$(cd "${src}" && _lfrRepoBundleDir)" || return 1
 	dst_bundle="$(cd "${dir}" && _lfrRepoBundleDir)" || return 1
 
-	local -a delete=()
+	# Only the Tomcat that the build uses (app.server.tomcat.version at the build commit).
+	# A source bundle can keep an old Tomcat after a version bump; a copy of it makes
+	# lfrBundles stop at its "Multiple tomcat directories found" picker.
+	local keep tomcat_version
+	local -a delete=() tomcats=()
+
+	commit="$(_lfrWorktreeStampValue "${src_bundle}/${_LFR_BUILD_STAMP}" commit)"
+	tomcat_version="$({ git -C "${src}" show "${commit:-HEAD}:app.server.properties" 2>/dev/null ||
+		cat "${src}/app.server.properties"; } |
+		sed -n 's/^[[:space:]]*app\.server\.tomcat\.version=//p' | head -1)"
+
+	if [ -n "${tomcat_version}" ] && [ -d "${src_bundle}/tomcat-${tomcat_version}" ]; then
+		keep="tomcat-${tomcat_version}"
+		tomcats=(--include="/${keep}/" --exclude='/tomcat-*/')
+	fi
 
 	if ls -d "${dst_bundle}"/tomcat-* >/dev/null 2>&1; then
 		if [ "${mode}" != replace ]; then
@@ -370,7 +384,7 @@ _lfrWorktreeCopyBundle() {
 		for t in "${dst_bundle}"/tomcat-*/; do
 			t="$(basename "${t}")"
 
-			if [ -d "${src_bundle}/${t}" ]; then
+			if [ -d "${src_bundle}/${t}" ] && { [ -z "${keep}" ] || [ "${t}" = "${keep}" ]; }; then
 				rm -rf "${dst_bundle:?}/${t}/temp" "${dst_bundle:?}/${t}/work"
 			else
 				rm -rf "${dst_bundle:?}/${t}"
@@ -391,12 +405,11 @@ _lfrWorktreeCopyBundle() {
 		--exclude='/tomcat-*/logs/' --exclude='/tomcat-*/temp/' --exclude='/tomcat-*/work/' \
 		--exclude='/*.bak*' --exclude='/*.log' --exclude='/*.zip' \
 		--exclude='/portal-ext.properties*' --exclude=/portal-setup-wizard.properties \
-		"${src_bundle}/" "${dst_bundle}/" || return 1
+		"${tomcats[@]}" "${src_bundle}/" "${dst_bundle}/" || return 1
 
 	mkdir -p "${dst_bundle}/data" "${dst_bundle}/deploy" "${dst_bundle}/logs"
 
 	# Only the Elasticsearch sidecar that this commit runs, not each old one (about 1 GB each).
-	commit="$(_lfrWorktreeStampValue "${src_bundle}/${_LFR_BUILD_STAMP}" commit)"
 	sidecar="$(git -C "${src}" show "${commit}:modules/apps/portal-search-elasticsearch8/portal-search-elasticsearch8-impl/src/main/resources/META-INF/sidecar/sidecar.version" 2>/dev/null | head -1)"
 
 	if [ -n "${sidecar}" ] && [ -d "${src_bundle}/elasticsearch-sidecar/${sidecar}" ]; then
@@ -1258,7 +1271,8 @@ lfrWorktreeCopyBundle() {
 			modules, the Elasticsearch sidecar, and the build state of the clone (.m2,
 			lib, tmp/lib-pre) are replaced with the build of the source. The database,
 			data, logs, and portal-ext.properties stay. The OSGi state and the JSP
-			cache are cleared. ant update-gradle-properties writes
+			cache are cleared. Only the Tomcat of app.server.tomcat.version at the
+			build commit is kept. ant update-gradle-properties writes
 			.gradle/gradle.properties with the paths of the worktree. If liferay.home
 			is not the bundle of the worktree after that, the copy fails.
 

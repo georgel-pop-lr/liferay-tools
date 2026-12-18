@@ -180,6 +180,8 @@ writes a stamp in its bundle (`.lfr-build-head`) with the commit that it built.
    and its new database.
 6. It copies only the Elasticsearch sidecar that the commit runs
    (`sidecar.version`), not each old one (about 1 GB each).
+7. It copies only the Tomcat of `app.server.tomcat.version` at the build
+   commit. An old Tomcat of the source bundle stays out.
 7. It copies the build state of the clone: each file that git ignores outside
    `modules/` (`.m2`, `lib/development`, `lib/portal`, `tools/sdk`, the Gradle
    distribution, `tmp/lib-pre`, the compiled core). A tracked file is never
@@ -264,8 +266,8 @@ the build of a source clone (short alias `lfrwcb`). The worktree then needs no
   each build. Rebase onto one, then run it again: `lfrGitRebaseOnto <commit>`.
 - It replaces the Tomcat, the OSGi modules, the sidecar, and the build state.
   It keeps the database, `data/`, `logs/`, and `portal-ext.properties`. It
-  clears `osgi/state` and the Tomcat `work` and `temp`, and it removes a Tomcat
-  of another version.
+  clears `osgi/state` and the Tomcat `work` and `temp`, and it removes each
+  Tomcat that is not the one of `app.server.tomcat.version` at the build commit.
 - At the end, it lists the modules that the branch changes from the build. The
   bundle runs the build until you deploy them. A portal core directory
   (`portal-kernel`, `portal-impl`, `util-*`) needs

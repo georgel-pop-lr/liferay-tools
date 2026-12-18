@@ -1735,6 +1735,78 @@ class IdeaGradleStopTest(LfrWorktreeTestCase):
 		self.assertFalse(any(line.startswith("systemctl") for line in self.log()))
 
 
+class CopyBundleTomcatTest(LfrWorktreeTestCase):
+	"""_lfrWorktreeCopyBundle copies only the Tomcat of app.server.tomcat.version.
+
+	Set on 2026-12-18: the source bundle kept tomcat-10.1.61 next to tomcat-10.1.63, each
+	copy took both, and lfrBundles stopped at its "Multiple tomcat directories" picker.
+	"""
+
+	def setUp(self):
+		super().setUp()
+
+		self.target = os.path.join(self.root, "target")
+		self.target_bundle = os.path.join(self.root, "target-bundle")
+
+		write(
+			os.path.join(self.target, "app.server.properties"),
+			"app.server.parent.dir=%s\n" % self.target_bundle)
+
+		for version in ("10.1.61", "10.1.63"):
+			write(
+				os.path.join(self.source_bundle, "tomcat-" + version, "bin", "catalina.sh"),
+				version)
+
+	def commit_version(self, version):
+		write(
+			os.path.join(self.clone, "app.server.properties"),
+			"app.server.parent.dir=${project.dir}/../bundles\n"
+			"    app.server.tomcat.version=%s\n" % version)
+		self.git(self.clone, "commit", "-q", "-am", "Tomcat " + version)
+
+		return self.git(self.clone, "rev-parse", "HEAD")
+
+	def copy(self, commit, mode=""):
+		write(
+			os.path.join(self.source_bundle, ".lfr-build-head"),
+			"commit=%s\nclean=1\n" % commit)
+
+		result = self.bash(
+			'rsync() { /usr/bin/rsync "$@"; }\n'
+			'_lfrWorktreeGradleProperties() { :; }\n'
+			'_lfrWorktreeCopyBundle "%s" "%s" %s' % (self.clone, self.target, mode))
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return sorted(
+			name for name in os.listdir(self.target_bundle) if name.startswith("tomcat-"))
+
+	def test_copies_only_the_tomcat_of_the_build(self):
+		self.assertEqual(["tomcat-10.1.63"], self.copy(self.commit_version("10.1.63")))
+
+	def test_reads_the_version_at_the_build_commit(self):
+		commit = self.commit_version("10.1.61")
+
+		self.commit_version("10.1.63")
+
+		self.assertEqual(["tomcat-10.1.61"], self.copy(commit))
+
+	def test_replace_removes_the_old_tomcat_and_keeps_the_logs(self):
+		for version in ("10.1.61", "10.1.63"):
+			write(os.path.join(self.target_bundle, "tomcat-" + version, "logs", "catalina.out"))
+
+		self.assertEqual(
+			["tomcat-10.1.63"], self.copy(self.commit_version("10.1.63"), "replace"))
+		self.assertTrue(
+			os.path.exists(
+				os.path.join(self.target_bundle, "tomcat-10.1.63", "logs", "catalina.out")))
+
+	def test_copies_each_tomcat_without_a_version(self):
+		self.assertEqual(
+			["tomcat-10.1.61", "tomcat-10.1.63"],
+			self.copy(self.git(self.clone, "rev-parse", "HEAD")))
+
+
 class NotTestedTest(unittest.TestCase):
 
 	@unittest.skip(
