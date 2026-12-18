@@ -41,3 +41,7 @@ JPDA_SUSPEND="n"
 
 # The folder of the heap dumps of each bundle. The default is ~/liferay/heapdumps.
 #HEAP_DUMP_DIR="$HOME/liferay/heapdumps"
+
+# The smallest -Xmx of each bundle, in MB. A start raises a smaller -Xmx in
+# setenv.sh to this value. The default is 6144.
+#HEAP_MAX_MB=6144

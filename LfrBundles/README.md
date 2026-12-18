@@ -500,6 +500,8 @@ The launcher refuses a start when less than `MIN_AVAILABLE_MEM_GB` (default 8) G
 
 Each bundle writes a heap dump on an `OutOfMemoryError` to `HEAP_DUMP_DIR` (default `~/liferay/heapdumps`), as `java_pid<pid>.hprof`. A relative `HeapDumpPath` in an old `CATALINA_OPTS` put a 4 GB dump in the folder of the caller, often a repo root. Set both in `start-liferay.conf`.
 
+The heap of a bundle is at least `HEAP_MAX_MB` (default 6144). The build writes `-Xmx2560m` into `tomcat-*/bin/setenv.sh`, and setenv.sh wins over `JAVA_OPTS` and each exported flag. An upgrade test ran out of that heap twice. Thus a start raises a smaller `-Xmx` in setenv.sh to `HEAP_MAX_MB`, and keeps a larger one. If setenv.sh has no `-Xmx`, the start gives `-Xmx<HEAP_MAX_MB>m` to catalina.sh. The `Heap` line of a start shows the result. Set `HEAP_MAX_MB` in `start-liferay.conf`.
+
 ### A clean terminal for each launch (`--no-clear`)
 
 The terminal is wiped, screen and scrollback both, once the bundle and its

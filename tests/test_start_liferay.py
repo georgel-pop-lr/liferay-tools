@@ -16,6 +16,8 @@ The tests prove that:
 - a start with enough RAM passes the check, and makes the heap dump folder,
 - a full start prints the Memory line, and gives catalina.sh the dump folder
   after an old relative HeapDumpPath, so the folder wins,
+- a full start raises a smaller -Xmx of setenv.sh to HEAP_MAX_MB, keeps a
+  larger one, and gives catalina.sh the heap if setenv.sh has no -Xmx,
 - a refusal lists each running bundle with its PID, size, uptime, ticket,
   build or test run, and path,
 - the check reads a decimal limit correctly in a locale with a decimal comma.
@@ -153,6 +155,57 @@ class StartLiferayMemoryTest(unittest.TestCase):
 			result.stdout)
 		self.assertIn("Heap dumps     : " + self.dumps, result.stdout)
 		self.assertTrue(os.path.isdir(self.dumps))
+
+	def write_setenv(self, content):
+		setenv = os.path.join(self.bundle, "tomcat-10.1.61", "bin", "setenv.sh")
+
+		with open(setenv, "w", encoding="utf-8") as file:
+			file.write(content)
+
+		return setenv
+
+	def test_start_raises_a_smaller_heap_of_setenv(self):
+		self.make_tomcat()
+		self.write_meminfo(40 * 1048576)
+
+		setenv = self.write_setenv(
+			'CATALINA_OPTS="$CATALINA_OPTS -Xms2560m -Xmx2560m -XX:NewSize=1536m"\n')
+
+		result = self.launch(HEAP_MAX_MB="6144")
+
+		with open(setenv, encoding="utf-8") as file:
+			self.assertEqual(
+				'CATALINA_OPTS="$CATALINA_OPTS -Xms2560m -Xmx6144m -XX:NewSize=1536m"\n',
+				file.read())
+
+		self.assertIn(
+			"Heap           : 6144 MB (raised in setenv.sh from 2560m)",
+			result.stdout)
+
+	def test_start_keeps_a_larger_heap_of_setenv(self):
+		self.make_tomcat()
+		self.write_meminfo(40 * 1048576)
+
+		setenv = self.write_setenv('CATALINA_OPTS="$CATALINA_OPTS -Xmx8g"\n')
+
+		result = self.launch(HEAP_MAX_MB="6144")
+
+		with open(setenv, encoding="utf-8") as file:
+			self.assertEqual('CATALINA_OPTS="$CATALINA_OPTS -Xmx8g"\n', file.read())
+
+		self.assertIn("Heap           : 8192 MB (from setenv.sh)", result.stdout)
+
+	def test_start_without_setenv_gives_the_heap(self):
+		self.make_tomcat()
+		self.write_meminfo(40 * 1048576)
+
+		result = self.launch(HEAP_MAX_MB="6144")
+
+		opts = re.findall(r"STUB CATALINA_OPTS=([^\r\n]*)", result.stdout)
+
+		self.assertEqual(len(opts), 1, result.stdout)
+		self.assertTrue(opts[0].endswith(" -Xmx6144m"), opts[0])
+		self.assertIn("Heap           : 6144 MB", result.stdout)
 
 	def start_fake_bundle(self, worktree):
 		"""Start a process with a -Dcatalina.base argument, as a running Tomcat

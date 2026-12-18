@@ -128,6 +128,7 @@ DB_DOCKER=""
 SKIP_MEMORY_CHECK=0
 MIN_AVAILABLE_MEM_GB="${MIN_AVAILABLE_MEM_GB:-8}"
 HEAP_DUMP_DIR="${HEAP_DUMP_DIR:-$HOME/liferay/heapdumps}"
+HEAP_MAX_MB="${HEAP_MAX_MB:-6144}"
 
 # Manual two-pass parser so we can consume --jdk's value.
 args=("$@")
@@ -337,8 +338,9 @@ unset _bundle_real _pid _base
 
 # Refuse a start when the machine has too little memory left for one more bundle,
 # and say why: the free RAM and swap, and the bundles that run now, so the caller
-# can stop one that nothing needs. A bundle takes about 4 GB (a 2.5 GB heap, the
-# metaspace, and the Elasticsearch sidecar). Set MIN_AVAILABLE_MEM_GB in
+# can stop one that nothing needs. A bundle takes about 4 GB, and up to 8 GB when
+# its heap grows to HEAP_MAX_MB (the heap, the metaspace, and the Elasticsearch
+# sidecar). Set MIN_AVAILABLE_MEM_GB in
 # start-liferay.conf, or pass --skip-memory-check. Set on 2026-12-16, after a
 # bundle filled its heap while 14 GB of swap was in use.
 # The tests set _LFR_MEMINFO to a fake file.
@@ -1486,12 +1488,39 @@ BUNDLE_CHECKOUTS="$(
 BUNDLE_WORKTREES="${BUNDLE_CHECKOUTS%%$'\n'*}"
 BUNDLE_BRANCHES="${BUNDLE_CHECKOUTS#*$'\n'}"
 
+# The build writes -Xmx2560m into setenv.sh (app.server.jvm.mem), and setenv.sh
+# adds it to CATALINA_OPTS after our environment, so it wins over JAVA_OPTS and
+# over each flag that we export. An upgrade test ran out of that heap on
+# 2026-12-16 and 2026-12-18. Raise a smaller -Xmx in setenv.sh to HEAP_MAX_MB.
+# Keep a larger one. Set on 2026-12-18.
+HEAP_LINE="${HEAP_MAX_MB} MB"
+_setenv="$TOMCAT_DIR/bin/setenv.sh"
+_xmx=""
+[ -f "$_setenv" ] && _xmx="$(grep -oE -- '-Xmx[0-9]+[mMgG]' "$_setenv" | tail -1 || true)"
+if [ -n "$_xmx" ]; then
+	_xmx_mb="${_xmx#-Xmx}"
+	case "$_xmx_mb" in
+	*[gG]) _xmx_mb=$(( ${_xmx_mb%?} * 1024 )) ;;
+	*) _xmx_mb="${_xmx_mb%?}" ;;
+	esac
+	if [ "$_xmx_mb" -lt "$HEAP_MAX_MB" ]; then
+		sed -i -E "s/-Xmx[0-9]+[mMgG]/-Xmx${HEAP_MAX_MB}m/g" "$_setenv"
+		HEAP_LINE="${HEAP_MAX_MB} MB (raised in setenv.sh from ${_xmx#-Xmx})"
+	else
+		HEAP_LINE="${_xmx_mb} MB (from setenv.sh)"
+	fi
+else
+	export CATALINA_OPTS="${CATALINA_OPTS:-} -Xmx${HEAP_MAX_MB}m"
+fi
+unset _setenv _xmx _xmx_mb
+
 echo
 echo "Starting Liferay (Ctrl+C to stop; then press f to force-kill if it hangs)."
 echo "  Editor / portal: http://${LAN_IP:-localhost}:$HTTP_PORT/ (reachable from this machine and other devices on the network)"
 echo "  Logs           : $TOMCAT_DIR/logs/catalina.out"
 echo "  JDK            : $JDK_PATH $JDK_SOURCE"
 echo "  Memory         : $MEM_AVAILABLE_GB GB RAM and $MEM_SWAP_FREE_GB GB swap free before this start (a bundle takes about 4 GB)"
+echo "  Heap           : $HEAP_LINE"
 echo "  Heap dumps     : $HEAP_DUMP_DIR"
 if [ "$TEST" = 1 ] && [ -n "$ARQUILLIAN_PORT" ]; then
 	echo "  Arquillian     : port $ARQUILLIAN_PORT (binds late in boot; run testIntegration with -Dliferay.arquillian.port=$ARQUILLIAN_PORT)"
