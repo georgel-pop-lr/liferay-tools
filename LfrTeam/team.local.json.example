@@ -1,0 +1,27 @@
+{
+	"me": "Ana Example",
+	"mirror": "~/liferay/repos/liferay-portal",
+	"filter": 12345,
+	"members": [
+		{
+			"name": "Ana Example",
+			"jira": "<jira-account-id>",
+			"github": "ana-example",
+			"git": "ana.example@example.com"
+		},
+		{
+			"name": "Bea Example",
+			"jira": "<jira-account-id>",
+			"github": "bea-example",
+			"git": "bea.example@example.com",
+			"role": "manager"
+		}
+	],
+	"not_counted": [
+		{
+			"name": "Team Account",
+			"jira": "<jira-account-id>",
+			"reason": "a shared account"
+		}
+	]
+}

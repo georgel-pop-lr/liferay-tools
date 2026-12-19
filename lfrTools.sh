@@ -105,6 +105,10 @@ lfrTools() {
 		  lfrSummary    start a new Claude session from an auto summary of an
 		                idle session (lists them, then you pick one)
 
+		Team
+		  lfrTeamTops   rank the team in a window of dates (2026-01-01..2026-12-31)
+		                by LPP tickets, fires, tickets, pulls, lines, and commits
+
 		Pull requests
 		  lfrPulls      the four queues a pull travels: yours on the Brian
 		                mirror, your team's fork, your own fork, and your EE
@@ -129,7 +133,7 @@ lfrTools() {
 
 		Every command has a short alias: lfrr, lfrw, lfrwp, lfrwn, lfrwr, lfrwcb, lfrs, lfrb, lfrrb, lfrbl,
 		lfraa, lfrc, lfrcv, lfrp, lfrgc, lfrgcd, lfrgs, lfrgse, lfrgr, lfrgro, lfrgrs,
-		lfrgum, lfrgub, lfrgct, lfrpb, lfrptr, lfrptrw, lfrrl. Six expand to an lfrPulls subcommand:
+		lfrgum, lfrgub, lfrgct, lfrpb, lfrptr, lfrptrw, lfrtt, lfrrl. Six expand to an lfrPulls subcommand:
 		lfrpw (week), lfrps (stats), lfrpt (ticket), lfrpf (a team or user's
 		fork), lfrpe (EE backports), lfrpteams (the team list).
 	EOF

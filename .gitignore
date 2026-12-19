@@ -19,6 +19,8 @@ LfrGit/logs/
 # lfrWorktreeRemove logs, one folder per worktree.
 LfrRepos/logs/
 LfrPulls/triage/*.local.yaml
+# lfrTeamTops team: names, Jira ids, and emails.
+LfrTeam/team.local.json
 
 # Python byte code, from triage.py importing table.py.
 __pycache__/
