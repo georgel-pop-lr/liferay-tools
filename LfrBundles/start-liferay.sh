@@ -715,18 +715,15 @@ fi
 # is a fixed default that ES itself will auto-increment, so it is pinned below
 # to a free, per-instance value (like the shutdown/arquillian ports) and bound
 # to loopback. The file is rewritten every run, so a reused bundle always gets
-# current ports. The source file names next to this script only supply the PID
-# (config filename).
+# current ports.
 #
-# The PID must match the Elasticsearch module the bundle ships. Older bundles
-# carry com.liferay.portal.search.elasticsearch7.impl.jar; newer ones (master,
-# 2025.q1+) carry elasticsearch8. On an ES8 bundle the ES7 PID is only read by
-# a one-shot migration upgrade step, so injecting the ES7 file there
-# re-triggers that migration on every start and races the search components
-# into "Elasticsearch connection not found" errors during startup - remove a
-# previously injected ES7 copy and install the ES8 file instead.
-ELASTIC_SOURCE_ES7="$SCRIPT_DIR/com.liferay.portal.search.elasticsearch7.configuration.ElasticsearchConfiguration.config"
-ELASTIC_SOURCE_ES8="$SCRIPT_DIR/com.liferay.portal.search.elasticsearch8.configuration.ElasticsearchConfiguration.config"
+# The PID (the config filename) must match the Elasticsearch module the bundle
+# ships: com.liferay.portal.search.elasticsearch<N>.impl.jar, with N = 7, 8, or
+# 9. The PID of an older version is only read by a one-shot migration upgrade
+# step, so injecting it re-triggers that migration on every start and races the
+# search components into "Elasticsearch connection not found" errors during
+# startup. So the version comes from the jar, and the configs of the other
+# versions are removed.
 
 # osgi/ lives directly under the Liferay home (the tomcat's parent), whichever
 # bundle layout we resolved. Neither osgi/ nor its configs/ subdir is guaranteed
@@ -747,30 +744,26 @@ mkdir -p "$ELASTIC_TARGET_DIR"
 # empty dirs so the scan finds nothing instead of throwing.
 mkdir -p "$LIFERAY_OSGI_DIR/war" "$LIFERAY_OSGI_DIR/portal-war"
 
-bundle_has_elasticsearch7() {
-	compgen -G "$LIFERAY_OSGI_DIR/portal/com.liferay.portal.search.elasticsearch7.impl.jar" >/dev/null 2>&1 ||
-		compgen -G "$LIFERAY_OSGI_DIR/modules/com.liferay.portal.search.elasticsearch7.impl.jar" >/dev/null 2>&1
+# The Elasticsearch version of the impl jar in the bundle. 8 if there is no jar.
+bundle_elasticsearch_version() {
+	local version
+
+	version="$(find "$LIFERAY_OSGI_DIR/portal" "$LIFERAY_OSGI_DIR/modules" -maxdepth 1 \
+		-name 'com.liferay.portal.search.elasticsearch[0-9]*.impl.jar' 2>/dev/null |
+		sed -E 's/.*elasticsearch([0-9]+)\.impl\.jar$/\1/' | sort -n | head -1 || true)"
+
+	echo "${version:-8}"
 }
 
-if [ -n "$ELASTIC_TARGET_DIR" ]; then
-	if bundle_has_elasticsearch7; then
-		ELASTIC_SOURCE="$ELASTIC_SOURCE_ES7"
-	else
-		ELASTIC_SOURCE="$ELASTIC_SOURCE_ES8"
+ELASTIC_VERSION="$(bundle_elasticsearch_version)"
+ELASTIC_TARGET="$ELASTIC_TARGET_DIR/com.liferay.portal.search.elasticsearch${ELASTIC_VERSION}.configuration.ElasticsearchConfiguration.config"
 
-		# A leftover ES7 config on an ES8 bundle causes the startup noise
-		# described above - drop it before installing the right one.
-		ELASTIC_STALE="$ELASTIC_TARGET_DIR/$(basename "$ELASTIC_SOURCE_ES7")"
-		if [ -f "$ELASTIC_STALE" ]; then
-			rm "$ELASTIC_STALE"
-			echo "Stale Elasticsearch 7 config removed (bundle uses Elasticsearch 8): $ELASTIC_STALE"
-		fi
+for ELASTIC_STALE in "$ELASTIC_TARGET_DIR"/com.liferay.portal.search.elasticsearch[0-9]*.configuration.ElasticsearchConfiguration.config; do
+	if [ -f "$ELASTIC_STALE" ] && [ "$ELASTIC_STALE" != "$ELASTIC_TARGET" ]; then
+		rm "$ELASTIC_STALE"
+		echo "Stale Elasticsearch config removed (bundle uses Elasticsearch $ELASTIC_VERSION): $ELASTIC_STALE"
 	fi
-
-	# Only the filename (the PID) is taken from the source path; the contents
-	# are generated after the ports are chosen (see write_elasticsearch_config).
-	ELASTIC_TARGET="$ELASTIC_TARGET_DIR/$(basename "$ELASTIC_SOURCE")"
-fi
+done
 
 HTTP_DEFAULT=8080
 SHUTDOWN_DEFAULT=8005

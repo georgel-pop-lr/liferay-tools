@@ -11,11 +11,9 @@ one without manually editing `server.xml` or hunting for a free port.
 |---|---|
 | `start-liferay.sh` | Launches a bundle with auto-port selection. Rewrites `tomcat/conf/server.xml` in place when the resolved ports differ from what the file holds, after backing it up. |
 | `lfr-bundle.sh` | Defines `lfrBundles` (alias `lfrb`): toggles a bundle (start if stopped, stop if running) via a picker or by name, plus `status`, `stop-all`, `cd` (jump to a bundle without starting it), and `upgrade` (run its database upgrade tool). `lfrRunBundle` / `lfrrb` remain as back-compat aliases. Also defines `lfrBundlesLog` (aliases `lfrBundleLog`, `lfrbl`): follow the newest liferay log of a bundle. |
-| `com.liferay.portal.search.elasticsearch7.configuration.ElasticsearchConfiguration.config` | Embedded-Elasticsearch configuration for ES7-era bundles. Regenerated into the bundle's `osgi/configs/` directory on every run (with a per-instance transport port), so search works out of the box without an external Elasticsearch server. |
-| `com.liferay.portal.search.elasticsearch8.configuration.ElasticsearchConfiguration.config` | Same, for ES8-era bundles. The launcher picks the right one based on the bundle's Elasticsearch sidecar version. |
 | `start-liferay.conf` | Machine-specific config (bundle roots and JDK paths). Gitignored - yours alone. |
 
-The config files are referenced relative to the script, so as long as they sit
+The config file is referenced relative to the script, so as long as they sit
 together you can move the folder freely.
 
 ## Setup
@@ -195,7 +193,7 @@ lfrBundles /path/to/bundle
 These are the toggle (defined in `lfr-bundle.sh`): a stopped bundle is started
 through `start-liferay.sh`, a running one is stopped, and flags are forwarded
 only on the start path. The launcher resolves its own location internally, so
-the bundled Elasticsearch config is still found regardless of where you call
+`start-liferay.conf` is still found regardless of where you call
 it from.
 
 ### Running and stopping: the `lfrBundles` command
@@ -560,8 +558,9 @@ redirected, it just `exec`s Tomcat.)
 2. **Writes the Elasticsearch sidecar config** into `<bundle>/.../osgi/configs/`
    every run: `sidecarHttpPort="AUTO"` plus a per-instance `transportTcpPort`
    (seeded from the HTTP offset) bound to loopback, so parallel bundles don't
-   fight over the Elasticsearch ports. Picks the ES7 or ES8 PID to match the
-   module the bundle ships.
+   fight over the Elasticsearch ports. The PID (ES7, ES8, or ES9) comes from
+   the `elasticsearch<N>.impl.jar` of the bundle, and the configs of the other
+   versions are removed.
 3. **Resolves the service ports** - HTTP `8080`, shutdown `8005`, AJP `8009`,
    HTTPS `8443`, the OSGi console `11311`, the Elasticsearch transport port
    `9301`, and Glowroot `4000` when the bundle ships it (plus JPDA `8000` in
@@ -638,7 +637,7 @@ redirected, it just `exec`s Tomcat.)
 Bundle : ${HOME}/liferay/bundles/liferay-dxp-tomcat-2025.q1.14-lts-1748919610
 Tomcat : .../liferay-dxp/tomcat
 
-Elasticsearch config written: .../osgi/configs/...elasticsearch8...config (http AUTO, transport 9301)
+Elasticsearch config written: .../osgi/configs/...elasticsearch9...config (http AUTO, transport 9301)
 portal.instance.inet.socket.address set to localhost:8080
 
 Starting Liferay (Ctrl+C to stop; then press f to force-kill if it hangs).

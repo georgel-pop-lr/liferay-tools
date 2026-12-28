@@ -20,6 +20,8 @@ The tests prove that:
   larger one, and gives catalina.sh the heap if setenv.sh has no -Xmx,
 - a refusal lists each running bundle with its PID, size, uptime, ticket,
   build or test run, and path,
+- a full start writes the Elasticsearch config of the version of the impl jar,
+  and removes the configs of the other versions,
 - the check reads a decimal limit correctly in a locale with a decimal comma.
 
 Run: python3 /media/georgelpop/Data/liferay/repos/lfrTools/tests/test_start_liferay.py
@@ -206,6 +208,55 @@ class StartLiferayMemoryTest(unittest.TestCase):
 		self.assertEqual(len(opts), 1, result.stdout)
 		self.assertTrue(opts[0].endswith(" -Xmx6144m"), opts[0])
 		self.assertIn("Heap           : 6144 MB", result.stdout)
+
+	def elastic_configs(self, jar_versions, old_versions=()):
+		"""Start a bundle with the impl jars of <jar_versions> and the configs of
+		<old_versions>, and give the versions of the configs after the start."""
+		self.make_tomcat()
+		self.write_meminfo(40 * 1048576)
+
+		configs = os.path.join(self.bundle, "osgi", "configs")
+		name = "com.liferay.portal.search.elasticsearch%s.configuration.ElasticsearchConfiguration.config"
+		portal = os.path.join(self.bundle, "osgi", "portal")
+
+		os.makedirs(configs)
+		os.makedirs(portal)
+
+		for version in jar_versions:
+			open(
+				os.path.join(
+					portal,
+					"com.liferay.portal.search.elasticsearch%s.impl.jar" % version),
+				"w", encoding="utf-8").close()
+
+		for version in old_versions:
+			open(os.path.join(configs, name % version), "w", encoding="utf-8").close()
+
+		result = self.launch()
+
+		self.assertIn("STUB CATALINA_OPTS", result.stdout)
+
+		versions = [
+			version for version in ("7", "8", "9")
+			if os.path.exists(os.path.join(configs, name % version))]
+
+		for version in versions:
+			with open(os.path.join(configs, name % version), encoding="utf-8") as file:
+				self.assertIn('sidecarHttpPort="AUTO"', file.read())
+
+		return versions
+
+	def test_start_writes_the_config_of_elasticsearch_9(self):
+		self.assertEqual(["9"], self.elastic_configs(["9"], ["7", "8"]))
+
+	def test_start_writes_the_config_of_elasticsearch_8(self):
+		self.assertEqual(["8"], self.elastic_configs(["8"], ["7"]))
+
+	def test_start_writes_the_config_of_elasticsearch_7(self):
+		self.assertEqual(["7"], self.elastic_configs(["7"]))
+
+	def test_start_without_an_elasticsearch_jar_writes_the_config_of_8(self):
+		self.assertEqual(["8"], self.elastic_configs([]))
 
 	def start_fake_bundle(self, worktree):
 		"""Start a process with a -Dcatalina.base argument, as a running Tomcat
