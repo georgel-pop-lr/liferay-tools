@@ -1791,6 +1791,36 @@ class CopyBundleTomcatTest(LfrWorktreeTestCase):
 
 		self.assertEqual(["tomcat-10.1.61"], self.copy(commit))
 
+	def copy_sidecar(self, *jars):
+		for es, version in (("8", "8.19.23"), ("9", "9.5.7")):
+			module = "portal-search-elasticsearch" + es
+
+			write(
+				os.path.join(
+					self.clone, "modules", "apps", module, module + "-impl", "src", "main",
+					"resources", "META-INF", "sidecar", "sidecar.version"),
+				version)
+			write(
+				os.path.join(
+					self.source_bundle, "elasticsearch-sidecar", version, "bin", "elasticsearch"))
+
+		for es in jars:
+			write(
+				os.path.join(
+					self.source_bundle, "osgi", "portal",
+					"com.liferay.portal.search.elasticsearch%s.impl.jar" % es))
+
+		self.git(self.clone, "add", "-A", "-f", "modules")
+		self.copy(self.commit_version("10.1.63"))
+
+		return os.listdir(os.path.join(self.target_bundle, "elasticsearch-sidecar"))
+
+	def test_copies_the_sidecar_of_elasticsearch_9(self):
+		self.assertEqual(["9.5.7"], self.copy_sidecar("9"))
+
+	def test_copies_the_sidecar_of_elasticsearch_8(self):
+		self.assertEqual(["8.19.23"], self.copy_sidecar("8"))
+
 	def test_replace_removes_the_old_tomcat_and_keeps_the_logs(self):
 		for version in ("10.1.61", "10.1.63"):
 			write(os.path.join(self.target_bundle, "tomcat-" + version, "logs", "catalina.out"))

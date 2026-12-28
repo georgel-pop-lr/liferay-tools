@@ -351,7 +351,7 @@ _lfrWorktreeSourcePick() {
 # place of its own, and keeps its data, logs, and database (lfrWorktreeCopyBundle).
 _lfrWorktreeCopyBundle() {
 	local src="${1}" dir="${2}" mode="${3-}"
-	local commit dst_bundle sidecar src_bundle t
+	local commit dst_bundle es sidecar src_bundle t
 
 	src_bundle="$(cd "${src}" && _lfrRepoBundleDir)" || return 1
 	dst_bundle="$(cd "${dir}" && _lfrRepoBundleDir)" || return 1
@@ -410,7 +410,12 @@ _lfrWorktreeCopyBundle() {
 	mkdir -p "${dst_bundle}/data" "${dst_bundle}/deploy" "${dst_bundle}/logs"
 
 	# Only the Elasticsearch sidecar that this commit runs, not each old one (about 1 GB each).
-	sidecar="$(git -C "${src}" show "${commit}:modules/apps/portal-search-elasticsearch8/portal-search-elasticsearch8-impl/src/main/resources/META-INF/sidecar/sidecar.version" 2>/dev/null | head -1)"
+	# The impl jar of the bundle gives the version, since master keeps the module of the old one.
+	es="$(find "${src_bundle}/osgi/portal" "${src_bundle}/osgi/modules" -maxdepth 1 \
+		-name 'com.liferay.portal.search.elasticsearch[0-9]*.impl.jar' 2>/dev/null |
+		sed -E 's/.*elasticsearch([0-9]+)\.impl\.jar$/\1/' | sort -n | head -1)"
+	es="portal-search-elasticsearch${es:-8}"
+	sidecar="$(git -C "${src}" show "${commit}:modules/apps/${es}/${es}-impl/src/main/resources/META-INF/sidecar/sidecar.version" 2>/dev/null | head -1)"
 
 	if [ -n "${sidecar}" ] && [ -d "${src_bundle}/elasticsearch-sidecar/${sidecar}" ]; then
 		mkdir -p "${dst_bundle}/elasticsearch-sidecar"
