@@ -3914,7 +3914,8 @@ lfrWorktreeIdeaInit() {
 	list="$(mktemp)" || return 1
 	tracked="$(mktemp)" || return 1
 
-	git -C "${dir}" ls-files '*.iml' 2>/dev/null | sort >"${tracked}"
+	# comm needs the byte order, and the order of the locale is different.
+	git -C "${dir}" ls-files '*.iml' 2>/dev/null | LC_ALL=C sort >"${tracked}"
 
 	# Walking a Liferay tree for these takes the best part of a minute, and a run that
 	# says nothing for that long reads as a hang, so say what is happening first.
@@ -3922,7 +3923,7 @@ lfrWorktreeIdeaInit() {
 
 	_lfrSpinStart "Scan ${src} for .iml files"
 	(cd "${src}" && find . -name '*.iml' -not -path '*/node_modules/*' -printf '%P\n') |
-		sort | comm -23 - "${tracked}" >"${list}"
+		LC_ALL=C sort | LC_ALL=C comm -23 - "${tracked}" >"${list}"
 	_lfrSpinStop
 
 	if [ -s "${list}" ]; then

@@ -701,6 +701,49 @@ class GradlePropertiesTest(LfrWorktreeTestCase):
 		self.assertIn("systemProp.maven.repo.local=/old/liferay-portal/.m2", result.stderr)
 
 
+class IdeaInitImlTest(LfrWorktreeTestCase):
+
+	def test_copies_the_untracked_iml_files_in_any_locale(self):
+		"""The locale puts app/ before app-api/, and comm wants the byte order."""
+
+		target = os.path.join(self.root, "target")
+
+		write(os.path.join(self.clone, "tracked", "tracked.iml"), "branch")
+		self.git(self.clone, "add", "-A")
+		self.git(self.clone, "commit", "-q", "-m", "Track")
+		self.git(self.clone, "worktree", "add", "-q", target)
+
+		write(os.path.join(self.clone, "tracked", "tracked.iml"), "source")
+		write(os.path.join(self.clone, ".idea", "modules.xml"))
+
+		untracked = [
+			"account-vies/account-vies.iml",
+			"account-vies-api/account-vies-api.iml"]
+
+		for name in untracked:
+			write(os.path.join(self.clone, name), "source")
+
+		result = self.bash(
+			"""
+			export LANG=en_US.UTF-8
+			_lfrWorktreeIdeaName() { :; }
+			_lfrWorktreeIdeaRecentProject() { :; }
+			_lfrWorktreeIdeaRunConfigurations() { :; }
+			_lfrWorktreeIdeaTrustProject() { :; }
+			_lfrWorktreeIdeaWaitClosed() { :; }
+			lfrWorktreeIdeaInit "%s" "%s"
+			""" % (target, self.clone))
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertNotIn("sorted order", result.stderr)
+
+		for name in untracked:
+			self.assertEqual("source", read(os.path.join(target, name)))
+
+		self.assertEqual(
+			"branch", read(os.path.join(target, "tracked", "tracked.iml")))
+
+
 class DatabasePointersTest(LfrWorktreeTestCase):
 
 	def test_finds_each_config_that_names_the_database(self):
