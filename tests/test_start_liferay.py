@@ -22,6 +22,9 @@ The tests prove that:
   build or test run, and path,
 - a full start writes the Elasticsearch config of the version of the impl jar,
   and removes the configs of the other versions,
+- a process that exits between pgrep and the read of its cmdline does not stop
+  the launcher without a message, in the check of a running bundle and in the
+  list of a refusal,
 - the check reads a decimal limit correctly in a locale with a decimal comma.
 
 Run: python3 /media/georgelpop/Data/liferay/repos/lfrTools/tests/test_start_liferay.py
@@ -108,6 +111,39 @@ class StartLiferayMemoryTest(unittest.TestCase):
 		self.assertNotIn("Not started", result.stdout)
 		self.assertIn("Tomcat layout looks wrong", result.stdout)
 		self.assertTrue(os.path.isdir(self.dumps))
+
+	def launch_with_an_exited_process(self):
+		"""Launch with a pgrep stub that prints a PID with no /proc folder, as
+		for a process that exits between pgrep and the read of its cmdline."""
+		bin_dir = os.path.join(self.root.name, "bin")
+
+		os.makedirs(bin_dir)
+
+		pgrep = os.path.join(bin_dir, "pgrep")
+
+		with open(pgrep, "w", encoding="utf-8") as file:
+			file.write("#!/bin/sh\necho 999999999\n")
+
+		os.chmod(pgrep, 0o755)
+
+		return self.launch(PATH=bin_dir + os.pathsep + os.environ["PATH"])
+
+	def test_exited_process_passes_the_check_of_a_running_bundle(self):
+		self.write_meminfo(40 * 1048576)
+
+		result = self.launch_with_an_exited_process()
+
+		self.assertNotIn("No such file or directory", result.stdout)
+		self.assertIn("Tomcat layout looks wrong", result.stdout)
+
+	def test_exited_process_is_not_in_the_refusal(self):
+		self.write_meminfo(4 * 1048576)
+
+		result = self.launch_with_an_exited_process()
+
+		self.assertNotIn("No such file or directory", result.stdout)
+		self.assertIn("Not started", result.stdout)
+		self.assertIn("none: other processes use the memory", result.stdout)
 
 	def make_tomcat(self):
 		"""A server.xml and a catalina.sh stub that prints its CATALINA_OPTS, so
