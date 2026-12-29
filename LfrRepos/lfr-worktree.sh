@@ -2018,6 +2018,15 @@ _lfrWorktreeIdeaCleanHelp() {
 		                            the Welcome screen and the trusted paths, and
 		                            delete its index cache
 		  lfrWorktreeIdeaCleanDry   list those projects (removes nothing)
+		  lfrWorktreeIdeaClean --install
+		                            run it each 10 minutes with the systemd user
+		                            timer lfr-idea-clean.timer
+		  lfrWorktreeIdeaClean --uninstall
+		                            remove that timer
+		  lfrWorktreeIdeaClean --timer
+		                            what the timer runs: ask nothing, do nothing
+		                            while IntelliJ runs, and clear only the
+		                            projects that the run before also found gone
 
 		lfrWorktreeRemove already does this for the worktree it removes, so this is
 		for leftovers: a worktree or another project removed by hand, or a worktree
@@ -2047,22 +2056,131 @@ lfrWorktreeIdeaCleanDry() {
 	done
 }
 
+# Write and start the systemd user timer that runs lfrWorktreeIdeaClean --timer. It does
+# not share code with lfrWorktreeIdeaGradleStop --install, since that command goes away
+# with the workaround it holds.
+_lfrWorktreeIdeaCleanInstall() {
+	local caller=lfrWorktreeIdeaClean
+	local unit_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
+	local unit=lfr-idea-clean
+
+	if [ ! -f "${_lfrToolsEntry-}" ]; then
+		echo "${caller}: load lfrTools.sh first, so the timer knows where it is" >&2
+
+		return 1
+	fi
+
+	mkdir -p "${unit_dir}" || return 1
+
+	cat >"${unit_dir}/${unit}.service" <<-EOF
+		[Unit]
+		Description=Make a closed IntelliJ forget the projects that are gone
+
+		[Service]
+		Type=oneshot
+		ExecStart=/bin/bash -c 'source "${_lfrToolsEntry}" && lfrWorktreeIdeaClean --timer'
+	EOF
+
+	cat >"${unit_dir}/${unit}.timer" <<-EOF
+		[Unit]
+		Description=Make a closed IntelliJ forget the projects that are gone, each 10 minutes
+
+		[Timer]
+		OnBootSec=10min
+		OnUnitActiveSec=10min
+
+		[Install]
+		WantedBy=timers.target
+	EOF
+
+	systemctl --user daemon-reload && systemctl --user enable --now "${unit}.timer" || return 1
+
+	echo "${caller}: installed and started ${unit}.timer (each 10 minutes)" >&2
+}
+
+_lfrWorktreeIdeaCleanUninstall() {
+	local unit_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
+	local unit=lfr-idea-clean
+
+	systemctl --user disable --now "${unit}.timer" 2>/dev/null
+	rm -f "${unit_dir}/${unit}.service" "${unit_dir}/${unit}.timer"
+	systemctl --user daemon-reload
+
+	echo "lfrWorktreeIdeaClean: removed ${unit}.timer" >&2
+}
+
+# The projects that are gone now and were also gone at the previous call, one per line.
+# lfrWorktreeRename moves the folder first and the IntelliJ state after it, so a timer
+# that clears a project at first sight could delete the state that the rename must move.
+_lfrWorktreeIdeaOrphansTwice() {
+	local state_dir="${XDG_STATE_HOME:-${HOME}/.local/state}/lfrTools"
+	local state="${state_dir}/idea-gone"
+	local orphans
+
+	mkdir -p "${state_dir}" || return 1
+
+	orphans="$(_lfrWorktreeIdeaOrphans)"
+
+	if [ -n "${orphans}" ] && [ -f "${state}" ]; then
+		printf '%s\n' "${orphans}" | grep -xF -f "${state}"
+	fi
+
+	# An empty line in the state would match each project, so write no line for no project.
+	printf '%s' "${orphans:+${orphans}$'\n'}" >"${state}"
+}
+
 lfrWorktreeIdeaClean() {
-	case "${1-}" in -h | --help) _lfrWorktreeIdeaCleanHelp; return 0 ;; esac
-
-	_lfrWorktreeIdeaCloseOrRefuse lfrWorktreeIdeaClean || return 1
-
 	local -a orphans=()
-	mapfile -t orphans < <(_lfrWorktreeIdeaOrphans)
+
+	case "${1-}" in
+	-h | --help)
+		_lfrWorktreeIdeaCleanHelp
+
+		return 0
+		;;
+	--install)
+		_lfrWorktreeIdeaCleanInstall
+
+		return
+		;;
+	--uninstall)
+		_lfrWorktreeIdeaCleanUninstall
+
+		return 0
+		;;
+	--timer)
+		mapfile -t orphans < <(_lfrWorktreeIdeaOrphansTwice)
+
+		if _lfrWorktreeIdeaRunning; then
+			return 0
+		fi
+		;;
+	"")
+		_lfrWorktreeIdeaCloseOrRefuse lfrWorktreeIdeaClean || return 1
+
+		mapfile -t orphans < <(_lfrWorktreeIdeaOrphans)
+		;;
+	*)
+		echo "lfrWorktreeIdeaClean: unknown argument ${1}; see lfrWorktreeIdeaClean -h" >&2
+
+		return 1
+		;;
+	esac
 
 	if [ "${#orphans[@]}" -eq 0 ]; then
-		echo "lfrWorktreeIdeaClean: IntelliJ lists no project that is gone" >&2
+		[ "${1-}" = --timer ] || echo "lfrWorktreeIdeaClean: IntelliJ lists no project that is gone" >&2
 
 		return 0
 	fi
 
 	local orphan
 	for orphan in "${orphans[@]}"; do
+		if _lfrWorktreeIdeaRunning; then
+			echo "lfrWorktreeIdeaClean: IntelliJ started, so the other projects stay for the next run" >&2
+
+			return 0
+		fi
+
 		_lfrWorktreeRemoveIdeaProject "${orphan}" lfrWorktreeIdeaClean
 	done
 }

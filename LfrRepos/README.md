@@ -580,6 +580,9 @@ removal quietly had its work undone on the next IDE exit.
 |---|---|
 | `lfrWorktreeIdeaCleanDry` | List every project IntelliJ still offers whose directory is gone. Deletes nothing. |
 | `lfrWorktreeIdeaClean` | Clear the state of those projects. Offers to close IntelliJ first when it is running. |
+| `lfrWorktreeIdeaClean --install` | Write and start the systemd user timer `lfr-idea-clean.timer`, which runs `--timer` each 10 minutes. |
+| `lfrWorktreeIdeaClean --uninstall` | Remove that timer. |
+| `lfrWorktreeIdeaClean --timer` | What the timer runs. Asks nothing and does nothing while IntelliJ runs. |
 
 ```bash
 lfrWorktreeIdeaCleanDry                # preview the leftovers
@@ -595,6 +598,10 @@ unmounted drive is the one failure this command must not have.
   `LFR_REPO_ROOTS`, and that root exists.
 - Any other project (a workspace, an example) is a leftover if its parent folder
   exists and is not empty. An empty parent can be the mount point of a drive.
+
+The timer clears a project only if two runs in a row found it gone. Thus a folder that
+moves for a short time, as in `lfrWorktreeRename`, keeps its IntelliJ state. The list of
+the last run is in `~/.local/state/lfrTools/idea-gone`.
 
 ### `lfrWorktreeIdeaInit`: give a worktree the IntelliJ project a clone has
 

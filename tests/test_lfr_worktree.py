@@ -973,6 +973,125 @@ class IdeaCleanTest(LfrWorktreeTestCase):
 		self.assertIn(kept, recent)
 		self.assertEqual(["project." + idea_hash(kept)], os.listdir(index))
 
+	def clean(self, *args, running="return 1"):
+		return self.bash(
+			'export XDG_STATE_HOME="${T}/xdg-state"\n'
+			'systemctl() { echo "systemctl $*" >>"${FAKE_LOG}"; }\n'
+			'_lfrToolsEntry="${T}/lfrTools.sh"; touch "${_lfrToolsEntry}"\n'
+			"_lfrWorktreeIdeaRunning() { %s; }\n"
+			"lfrWorktreeIdeaClean %s" % (running, " ".join(args)))
+
+	def recent(self):
+		return read(os.path.join(self.options, "recentProjects.xml"))
+
+	def test_timer_clears_a_project_that_two_runs_found_gone(self):
+		gone = os.path.join(self.workspaces, "gone")
+		later = os.path.join(self.workspaces, "later")
+
+		self.list_projects(gone)
+
+		result = self.clean("--timer")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual("", result.stderr)
+		self.assertIn(gone, self.recent())
+
+		self.list_projects(gone, later)
+
+		result = self.clean("--timer")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertNotIn(gone, self.recent())
+		self.assertIn(later, self.recent())
+
+	def test_timer_keeps_a_project_that_came_back(self):
+		moved = os.path.join(self.workspaces, "moved")
+
+		self.list_projects(moved)
+		self.clean("--timer")
+		os.makedirs(moved)
+		self.clean("--timer")
+		os.rmdir(moved)
+		self.clean("--timer")
+
+		self.assertIn(moved, self.recent())
+
+	def test_timer_does_nothing_while_intellij_runs(self):
+		gone = os.path.join(self.workspaces, "gone")
+
+		self.list_projects(gone)
+
+		for _ in range(2):
+			result = self.clean("--timer", running="return 0")
+
+			self.assertEqual(0, result.returncode, result.stderr)
+			self.assertEqual("", result.stderr)
+
+		self.assertIn(gone, self.recent())
+
+		self.clean("--timer")
+
+		self.assertNotIn(gone, self.recent())
+
+	def test_refuses_without_a_terminal_while_intellij_runs(self):
+		gone = os.path.join(self.workspaces, "gone")
+
+		self.list_projects(gone)
+
+		result = self.clean("</dev/null", running="return 0")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("IntelliJ is running; close it first", result.stderr)
+		self.assertIn(gone, self.recent())
+
+	def test_stops_when_intellij_starts_during_the_clean(self):
+		first = os.path.join(self.workspaces, "gone-1")
+		second = os.path.join(self.workspaces, "gone-2")
+
+		self.list_projects(first, second)
+
+		# Closed for the check at the start and for the first project, then running.
+		result = self.clean(running='calls=$((${calls:-0} + 1)); [ "${calls}" -gt 2 ]')
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("IntelliJ started", result.stderr)
+		self.assertNotIn(first, self.recent())
+		self.assertIn(second, self.recent())
+
+	def test_install_writes_the_timer_and_uninstall_removes_it(self):
+		unit_dir = os.path.join(self.root, "xdg-config", "systemd", "user")
+
+		result = self.clean("--install")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn(
+			"source \"%s/lfrTools.sh\" && lfrWorktreeIdeaClean --timer" % self.root,
+			read(os.path.join(unit_dir, "lfr-idea-clean.service")))
+		self.assertIn(
+			"OnUnitActiveSec=10min", read(os.path.join(unit_dir, "lfr-idea-clean.timer")))
+		self.assertIn("systemctl --user enable --now lfr-idea-clean.timer", self.log())
+
+		result = self.clean("--uninstall")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual([], os.listdir(unit_dir))
+		self.assertIn("systemctl --user disable --now lfr-idea-clean.timer", self.log())
+
+	def test_install_refuses_without_lfrtools_loaded(self):
+		result = self.bash(
+			'systemctl() { echo "systemctl $*" >>"${FAKE_LOG}"; }\n'
+			"unset _lfrToolsEntry\nlfrWorktreeIdeaClean --install")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("load lfrTools.sh first", result.stderr)
+		self.assertFalse(any(line.startswith("systemctl") for line in self.log()))
+
+	def test_refuses_an_unknown_argument(self):
+		result = self.clean("--now")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("unknown argument --now", result.stderr)
+
 
 class DatabasePointersTest(LfrWorktreeTestCase):
 
