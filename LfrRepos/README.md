@@ -582,7 +582,7 @@ removal quietly had its work undone on the next IDE exit.
 | `lfrWorktreeIdeaClean` | Clear the state of those projects. Offers to close IntelliJ first when it is running. |
 | `lfrWorktreeIdeaClean --install` | Write and start the systemd user timer `lfr-idea-clean.timer`, which runs `--timer` each 10 minutes. |
 | `lfrWorktreeIdeaClean --uninstall` | Remove that timer. |
-| `lfrWorktreeIdeaClean --timer` | What the timer runs. Asks nothing and does nothing while IntelliJ runs. |
+| `lfrWorktreeIdeaClean --timer` | What the timer runs. Asks nothing and does nothing while IntelliJ runs. Also runs each `lfrWorktreeIdeaInit` that a running IntelliJ stopped. |
 
 ```bash
 lfrWorktreeIdeaCleanDry                # preview the leftovers
@@ -633,6 +633,12 @@ IntelliJ has to be closed before it starts, because the IDE writes its recent
 projects back from memory on exit and would drop the entry. When it is running,
 you are asked to close it and confirm with `y` or `n`. A `y` is checked and asked
 again while the IDE is still up; an `n` stops with nothing done.
+
+After an `n`, or with no terminal to ask at, the command goes into the queue
+`~/.local/state/lfrTools/idea-init`, if `lfrWorktreeIdeaClean --install` set up the
+timer. The timer runs it within 10 minutes after you close IntelliJ. If the worktree
+is gone by then, the timer drops it. `lfrWorktreeRename` uses the same queue. A
+`--redo` never goes there, because it deletes `.idea`.
 
 The run configurations are written to `.idea/runConfigurations`, one file each,
 which is IntelliJ's shared form: it reads them from there and shows them in the

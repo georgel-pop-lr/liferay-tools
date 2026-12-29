@@ -747,6 +747,161 @@ class IdeaInitImlTest(LfrWorktreeTestCase):
 			"branch", read(os.path.join(target, "tracked", "tracked.iml")))
 
 
+class IdeaInitLaterTest(LfrWorktreeTestCase):
+	"""The timer runs the lfrWorktreeIdeaInit that a running IntelliJ stopped."""
+
+	RUNNING = "return 0"
+	CLOSED = "return 1"
+
+	def setUp(self):
+		super().setUp()
+
+		self.target = os.path.join(self.root, "target")
+		self.recent_file = os.path.join(
+			self.root, "xdg-config", "JetBrains", "IntelliJIdea2025.1", "options",
+			"recentProjects.xml")
+		self.queue = os.path.join(self.root, "xdg-state", "lfrTools", "idea-init")
+		self.timer_unit = os.path.join(
+			self.root, "xdg-config", "systemd", "user", "lfr-idea-clean.timer")
+
+		self.git(self.clone, "worktree", "add", "-q", self.target)
+		write(os.path.join(self.clone, ".idea", "modules.xml"), "source")
+		write(self.recent_file, "<application>\n  <map>\n  </map>\n</application>")
+		write(self.timer_unit)
+
+	def run_idea(self, running, command):
+		# The stub of rsync copies nothing, so copy the one file that matters.
+		return self.bash(
+			'export XDG_STATE_HOME="${T}/xdg-state"\n'
+			"_lfrWorktreeIdeaRunning() { %s; }\n"
+			"_lfrWorktreeIdeaRunConfigurations() { :; }\n"
+			'rsync() { cp "${@: -2:1}modules.xml" "${@: -1}"; }\n'
+			"%s" % (running, command))
+
+	def init(self, running, *args):
+		return self.run_idea(
+			running, "lfrWorktreeIdeaInit \"%s\" \"%s\" %s </dev/null" % (
+				self.target, self.clone, " ".join(args)))
+
+	def timer(self, running):
+		result = self.run_idea(running, "lfrWorktreeIdeaClean --timer")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return result
+
+	def has_project(self):
+		return (
+			os.path.exists(os.path.join(self.target, ".idea", "modules.xml")),
+			self.target in read(self.recent_file))
+
+	def test_runs_after_intellij_closes(self):
+		result = self.init(self.RUNNING)
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("within 10 minutes after you close it", result.stderr)
+		self.assertEqual((False, False), self.has_project())
+
+		self.timer(self.RUNNING)
+
+		self.assertEqual((False, False), self.has_project())
+
+		self.timer(self.CLOSED)
+
+		self.assertEqual((True, True), self.has_project())
+		self.assertFalse(os.path.exists(self.queue))
+		self.assertFalse(os.path.exists(self.queue + ".run"))
+
+	def test_drops_a_worktree_that_is_gone(self):
+		self.init(self.RUNNING)
+		self.git(self.clone, "worktree", "remove", "--force", self.target)
+
+		result = self.timer(self.CLOSED)
+
+		self.assertIn("is gone, so it gets no IntelliJ project", result.stderr)
+		self.assertFalse(os.path.exists(self.target))
+		self.assertNotIn(self.target, read(self.recent_file))
+		self.assertFalse(os.path.exists(self.queue))
+
+	def test_drops_a_worktree_that_left_only_its_gradle_folder(self):
+		self.init(self.RUNNING)
+		self.git(self.clone, "worktree", "remove", "--force", self.target)
+		write(os.path.join(self.target, ".gradle", "daemon", "registry.bin"))
+
+		self.timer(self.CLOSED)
+
+		self.assertEqual((False, False), self.has_project())
+
+	def test_adds_only_the_entry_for_recent(self):
+		write(os.path.join(self.target, ".idea", "modules.xml"), "own")
+
+		self.init(self.RUNNING, "--recent")
+		self.timer(self.CLOSED)
+
+		self.assertEqual((True, True), self.has_project())
+		self.assertEqual("own", read(os.path.join(self.target, ".idea", "modules.xml")))
+
+	def test_keeps_no_redo_for_later(self):
+		write(os.path.join(self.target, ".idea", "modules.xml"), "own")
+
+		result = self.init(self.RUNNING, "--redo")
+
+		self.assertEqual(1, result.returncode)
+		self.assertFalse(os.path.exists(self.queue))
+
+	def test_refuses_without_the_timer(self):
+		os.remove(self.timer_unit)
+
+		result = self.init(self.RUNNING)
+
+		self.assertEqual(1, result.returncode)
+		self.assertFalse(os.path.exists(self.queue))
+
+	def test_runs_each_kept_init_and_a_run_that_was_cut_short(self):
+		other = os.path.join(self.root, "other")
+
+		self.git(self.clone, "worktree", "add", "-q", other)
+		self.init(self.RUNNING)
+		write(self.queue + ".run", "%s\t%s\t\n" % (other, self.clone))
+
+		self.timer(self.CLOSED)
+
+		self.assertEqual((True, True), self.has_project())
+		self.assertIn(other, read(self.recent_file))
+
+	def test_keeps_the_entry_when_intellij_starts_during_the_copy(self):
+		# Closed until the copy made modules.xml, then running.
+		self.init('[ -f "%s/.idea/modules.xml" ]' % self.target)
+
+		self.assertEqual((True, False), self.has_project())
+
+		self.timer(self.CLOSED)
+
+		self.assertEqual((True, True), self.has_project())
+
+	def test_rename_adds_the_new_folder_later(self):
+		home = self.make_worktree("LPD-1")
+
+		write(os.path.join(home, "portal", ".idea", "modules.xml"))
+		write(
+			self.recent_file,
+			"<application>\n  <map>\n    <entry key=\"%s/portal\">\n      <value />\n"
+			"    </entry>\n  </map>\n</application>" % home)
+
+		result = self.run_idea(
+			self.RUNNING, "lfrWorktreeRename LPD-1 LPD-2 </dev/null")
+		new_home = home.replace("LPD-1", "LPD-2")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("lfrWorktreeRename: IntelliJ is running, so", result.stderr)
+
+		self.timer(self.CLOSED)
+		self.timer(self.CLOSED)
+
+		self.assertIn(new_home + "/portal", read(self.recent_file))
+		self.assertNotIn(home + "/portal", read(self.recent_file))
+
+
 class IdeaLockTest(LfrWorktreeTestCase):
 	"""Commands that run at the same time do not break or lose the IntelliJ settings."""
 

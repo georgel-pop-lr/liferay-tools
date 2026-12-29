@@ -2026,7 +2026,10 @@ _lfrWorktreeIdeaCleanHelp() {
 		  lfrWorktreeIdeaClean --timer
 		                            what the timer runs: ask nothing, do nothing
 		                            while IntelliJ runs, and clear only the
-		                            projects that the run before also found gone
+		                            projects that the run before also found gone.
+		                            It also runs each lfrWorktreeIdeaInit that a
+		                            running IntelliJ stopped, if the worktree
+		                            still exists
 
 		lfrWorktreeRemove already does this for the worktree it removes, so this is
 		for leftovers: a worktree or another project removed by hand, or a worktree
@@ -2129,6 +2132,64 @@ _lfrWorktreeIdeaOrphansTwice() {
 	printf '%s' "${orphans:+${orphans}$'\n'}" >"${state}"
 }
 
+# Keep an lfrWorktreeIdeaInit that a running IntelliJ stops, for the next run of the timer:
+# the worktree $1, the source clone $2, and $3, which is --recent or empty. $4 is the
+# calling command. Returns 1 when the timer is not installed, since nothing would read the
+# queue then.
+_lfrWorktreeIdeaInitLater() {
+	local caller="${4:-lfrWorktreeIdeaInit}"
+	local state_dir="${XDG_STATE_HOME:-${HOME}/.local/state}/lfrTools"
+
+	[ -f "${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/lfr-idea-clean.timer" ] || return 1
+
+	mkdir -p "${state_dir}" || return 1
+
+	printf '%s\t%s\t%s\n' "${1}" "${2}" "${3-}" >>"${state_dir}/idea-init" || return 1
+
+	echo "${caller}: IntelliJ is running, so lfr-idea-clean.timer sets up the project ${1} within 10 minutes after you close it" >&2
+}
+
+# Run each lfrWorktreeIdeaInit that _lfrWorktreeIdeaInitLater kept, if its worktree still
+# exists. A removed worktree can leave a folder with only .gradle/daemon in it, so the
+# folder must also be the top of a git checkout.
+#
+# The queue moves aside first, so a line that another command adds during the run stays
+# for the next one. An init that IntelliJ stops again puts its own line back.
+_lfrWorktreeIdeaInitPending() {
+	local queue="${XDG_STATE_HOME:-${HOME}/.local/state}/lfrTools/idea-init"
+	local dir line rest src
+
+	# The lines of a run that was cut short, by a shutdown for example.
+	if [ -f "${queue}.run" ]; then
+		cat "${queue}.run" >>"${queue}" && rm -f "${queue}.run"
+	fi
+
+	[ -f "${queue}" ] || return 0
+
+	mv "${queue}" "${queue}.run" || return 1
+
+	# On descriptor 3, so that no command of the init reads the queue as its input.
+	while IFS= read -r line <&3; do
+		dir="${line%%$'\t'*}"
+		rest="${line#*$'\t'}"
+		src="${rest%%$'\t'*}"
+
+		if [ "$(git -C "${dir}" rev-parse --show-toplevel 2>/dev/null)" != "${dir}" ]; then
+			echo "lfrWorktreeIdeaInit: the worktree ${dir} is gone, so it gets no IntelliJ project" >&2
+
+			continue
+		fi
+
+		if [ "${rest#*$'\t'}" = --recent ]; then
+			lfrWorktreeIdeaInit "${dir}" "${src}" --recent </dev/null
+		else
+			lfrWorktreeIdeaInit "${dir}" "${src}" </dev/null
+		fi
+	done 3< <(awk '!seen[$0]++' "${queue}.run")
+
+	rm -f "${queue}.run"
+}
+
 lfrWorktreeIdeaClean() {
 	local -a orphans=()
 
@@ -2154,6 +2215,8 @@ lfrWorktreeIdeaClean() {
 		if _lfrWorktreeIdeaRunning; then
 			return 0
 		fi
+
+		_lfrWorktreeIdeaInitPending
 		;;
 	"")
 		_lfrWorktreeIdeaCloseOrRefuse lfrWorktreeIdeaClean || return 1
@@ -3245,7 +3308,10 @@ lfrWorktreeRename() {
 		_lfrWorktreeRemoveIdeaProject "${dir}" lfrWorktreeRename
 		_lfrWorktreeIdeaLocked _lfrWorktreeIdeaRecentProject "${new_dir}" lfrWorktreeRename
 	elif [ -n "${idea_listed}" ]; then
-		echo "lfrWorktreeRename: IntelliJ still lists ${dir}; once it is closed run lfrWorktreeIdeaClean, then lfrWorktreeIdeaInit ${new_branch} --recent" >&2
+		_lfrWorktreeIdeaInitLater "${new_dir}" \
+			"${LFR_IDEA_TEMPLATE:-${LFR_WORKTREE_ROOT:-${HOME}/liferay/repos}/liferay-portal}" \
+			--recent lfrWorktreeRename ||
+			echo "lfrWorktreeRename: IntelliJ still lists ${dir}; once it is closed run lfrWorktreeIdeaClean, then lfrWorktreeIdeaInit ${new_branch} --recent" >&2
 	fi
 
 	# The remote is left alone: pushing the new name, and deleting the old one, are not
@@ -3905,7 +3971,9 @@ _lfrWorktreeIdeaInitHelp() {
 		entry written underneath it is gone before the restart that would show it.
 		When it is running, you are asked to close it and confirm, y or n. A y is
 		checked, and asked again while the IDE is still up; an n stops with nothing
-		done. Without a terminal to ask at, it refuses instead.
+		done. Without a terminal to ask at, it refuses instead. In both cases, if the
+		timer of lfrWorktreeIdeaClean --install is there, it runs this command after
+		you close IntelliJ, if the worktree still exists. A --redo never runs later.
 
 		The source clone's answer to IntelliJ's trust prompt is carried over too, in
 		every profile that has one, so the worktree opens without asking. A profile
@@ -4006,7 +4074,11 @@ lfrWorktreeIdeaInit() {
 			return 1
 		fi
 
-		_lfrWorktreeIdeaWaitClosed lfrWorktreeIdeaInit || return 1
+		if ! _lfrWorktreeIdeaWaitClosed lfrWorktreeIdeaInit; then
+			_lfrWorktreeIdeaInitLater "${dir}" "${src}" --recent
+
+			return
+		fi
 
 		if src="$(cd "${src}" 2>/dev/null && pwd)" && [ "${dir}" != "${src}" ]; then
 			_lfrWorktreeIdeaLocked _lfrWorktreeIdeaTrustProject "${src}" "${dir}" lfrWorktreeIdeaInit
@@ -4039,7 +4111,12 @@ lfrWorktreeIdeaInit() {
 		return 1
 	fi
 
-	_lfrWorktreeIdeaWaitClosed lfrWorktreeIdeaInit || return 1
+	# A --redo deletes .idea, so it never runs later on its own.
+	if ! _lfrWorktreeIdeaWaitClosed lfrWorktreeIdeaInit; then
+		[ -z "${redo}" ] && _lfrWorktreeIdeaInitLater "${dir}" "${src}"
+
+		return
+	fi
 
 	if [ -f "${dir}/.idea/modules.xml" ]; then
 		rm -rf "${dir}/.idea" || return 1
@@ -4105,6 +4182,11 @@ lfrWorktreeIdeaInit() {
 	rm -f "${list}" "${tracked}"
 
 	_lfrWorktreeIdeaRunConfigurations "${src}" "${dir}" || return 1
+
+	# IntelliJ started during the copy, so only the entries are left to write.
+	if _lfrWorktreeIdeaRunning && _lfrWorktreeIdeaInitLater "${dir}" "${src}" --recent; then
+		return 0
+	fi
 
 	_lfrWorktreeIdeaLocked _lfrWorktreeIdeaTrustProject "${src}" "${dir}" lfrWorktreeIdeaInit
 
