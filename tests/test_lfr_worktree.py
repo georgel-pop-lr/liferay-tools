@@ -30,14 +30,17 @@ Run: python3 /media/georgelpop/Data/liferay/repos/lfrTools/tests/test_lfr_worktr
 """
 
 import datetime
+import fcntl
 import os
 import pty
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import xml.dom.minidom
 
 sys.dont_write_bytecode = True
 
@@ -55,8 +58,8 @@ FAKE_USER = "tester"
 # sysbin folder, so a real psql, idea, or gradle is never on the PATH.
 SYSTEM_TOOLS = [
 	"awk", "basename", "bash", "cat", "chmod", "cmp", "comm", "cp", "cut", "date",
-	"diff", "dirname", "du", "env", "find", "git", "grep", "head", "ln", "ls",
-	"mkdir", "mktemp", "mv", "readlink", "realpath", "rm", "rmdir", "sed", "seq",
+	"diff", "dirname", "du", "env", "find", "flock", "git", "grep", "head", "ln",
+	"ls", "mkdir", "mktemp", "mv", "readlink", "realpath", "rm", "rmdir", "sed", "seq",
 	"sh", "sleep", "sort", "stat", "tail", "tar", "tee", "touch", "tr",
 	"truncate", "uniq", "wc", "xargs"]
 
@@ -742,6 +745,136 @@ class IdeaInitImlTest(LfrWorktreeTestCase):
 
 		self.assertEqual(
 			"branch", read(os.path.join(target, "tracked", "tracked.iml")))
+
+
+class IdeaLockTest(LfrWorktreeTestCase):
+	"""Commands that run at the same time do not break or lose the IntelliJ settings."""
+
+	COUNT = 12
+
+	def setUp(self):
+		super().setUp()
+
+		self.jetbrains = os.path.join(self.root, "xdg-config", "JetBrains")
+		self.options = os.path.join(self.jetbrains, "IntelliJIdea2025.1", "options")
+
+		# The names differ in length, so that a short write over a long one leaves a tail.
+		self.dirs = [
+			"/worktrees/liferay-portal-%d%s/portal" % (i, "-x" * i)
+			for i in range(self.COUNT)]
+
+	def option_file(self, name, entries=()):
+		path = os.path.join(self.options, name)
+
+		write(
+			path,
+			"<application>\n  <map>\n%s  </map>\n</application>" % "".join(entries))
+
+		return path
+
+	def run_together(self, command):
+		return self.bash(
+			"_lfrWorktreeIdeaRunning() { return 1; }\n" +
+			"".join("%s &\n" % (command % path) for path in self.dirs) + "wait\n")
+
+	def keys(self, path):
+		return [
+			entry.getAttribute("key")
+			for entry in xml.dom.minidom.parse(path).getElementsByTagName("entry")]
+
+	def trust(self, prefix=""):
+		return self.bash(
+			prefix + "_lfrWorktreeIdeaLocked _lfrWorktreeIdeaTrustProject /source \"%s\" test" % self.dirs[0])
+
+	def trusted_paths(self):
+		return self.option_file(
+			"trusted-paths.xml", ["        <entry key=\"/source\" value=\"true\" />\n"])
+
+	def test_adds_each_project(self):
+		source = os.path.join(self.root, "source")
+
+		os.makedirs(source)
+
+		self.dirs = [self.root + path for path in self.dirs]
+
+		for path in self.dirs:
+			write(os.path.join(path, ".idea", "modules.xml"))
+
+		recent = self.option_file("recentProjects.xml")
+		trusted = self.option_file(
+			"trusted-paths.xml",
+			["        <entry key=\"%s\" value=\"true\" />\n" % source])
+
+		self.run_together("lfrWorktreeIdeaInit \"%%s\" \"%s\" --recent" % source)
+
+		self.assertEqual(sorted(self.dirs), sorted(self.keys(recent)))
+		self.assertEqual(sorted([source] + self.dirs), sorted(self.keys(trusted)))
+
+	def test_each_call_of_a_write_function_takes_the_lock(self):
+		calls = [
+			line.strip()
+			for line in read(os.path.join(LFRTOOLS, "LfrRepos", "lfr-worktree.sh")).splitlines()
+			if re.search(
+				r"^[^#]*_lfrWorktree(IdeaTrustProject|IdeaRecentProject|RemoveIdeaEntry|"
+				r"RemoveIdeaRecentFile) ", line)]
+
+		self.assertTrue(calls)
+		self.assertEqual([], [call for call in calls if "_lfrWorktreeIdeaLocked " not in call])
+
+	def test_removes_each_project(self):
+		recent = self.option_file(
+			"recentProjects.xml",
+			[
+				"    <entry key=\"%s\">\n      <value />\n    </entry>\n" % path
+				for path in ["/keep"] + self.dirs])
+		trusted = self.option_file(
+			"trusted-paths.xml",
+			[
+				"    <entry key=\"%s\" value=\"true\" />\n" % path
+				for path in ["/keep"] + self.dirs])
+		other = os.path.join(self.options, "other.xml")
+
+		write(
+			other,
+			"<application>\n&quot;file.chooser.recent.files&quot;: [\n%s\n]\n</application>" %
+			",\n".join("&quot;%s&quot;" % path for path in ["/keep"] + self.dirs))
+
+		self.run_together("_lfrWorktreeRemoveIdeaProject \"%s\" test")
+
+		self.assertEqual(["/keep"], self.keys(recent))
+		self.assertEqual(["/keep"], self.keys(trusted))
+		self.assertEqual(
+			"<application>\n&quot;file.chooser.recent.files&quot;: [\n"
+			"&quot;/keep&quot;\n]\n</application>", read(other))
+
+	def test_leaves_the_file_alone_when_the_lock_stays_taken(self):
+		path = self.trusted_paths()
+		before = read(path)
+
+		with open(os.path.join(self.jetbrains, ".lfr-idea.lock"), "w") as lock:
+			fcntl.flock(lock, fcntl.LOCK_EX)
+
+			result = self.trust("LFR_IDEA_LOCK_WAIT=1\n")
+
+		self.assertEqual(1, result.returncode)
+		self.assertIn("another lfrTools command", result.stderr)
+		self.assertEqual(before, read(path))
+
+	def test_writes_without_a_lock_where_flock_is_missing(self):
+		path = self.trusted_paths()
+
+		result = self.trust(
+			"command() { [ \"$2\" != flock ] && builtin command \"$@\"; }\n")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(["/source", self.dirs[0]], self.keys(path))
+		self.assertFalse(os.path.exists(os.path.join(self.jetbrains, ".lfr-idea.lock")))
+
+	def test_does_nothing_without_an_intellij_config(self):
+		result = self.trust()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertFalse(os.path.exists(self.jetbrains))
 
 
 class DatabasePointersTest(LfrWorktreeTestCase):

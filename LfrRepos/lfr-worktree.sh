@@ -1553,6 +1553,38 @@ _lfrWorktreeIdeaRunning() {
 	ps -eo args | grep --quiet -- 'com\.intellij\.idea\.Main'
 }
 
+# Run the command "$@", one of the functions below that edit an IntelliJ options file,
+# under one lock for all the IntelliJ settings of this user.
+#
+# Each of them reads the file, edits a copy, and writes the copy back. Two worktrees
+# created at the same time did that together: the shorter text landed over the longer one
+# and left its last 26 bytes after </application>. IntelliJ could not read
+# trusted-paths.xml, and wrote a new file without the trusted projects.
+#
+# The lock lasts as long as the subshell, and nothing that these functions start outlives
+# it. The output and the exit code are those of the command. If the lock stays taken, the
+# file is left alone and this returns 1. A system without flock writes with no lock.
+_lfrWorktreeIdeaLocked() {
+	local config_root="${XDG_CONFIG_HOME:-${HOME}/.config}/JetBrains"
+
+	# With no config folder there is no file to protect, and the lock must not create it.
+	if [ ! -d "${config_root}" ] || ! command -v flock >/dev/null 2>&1; then
+		"$@"
+
+		return
+	fi
+
+	(
+		flock -w "${LFR_IDEA_LOCK_WAIT:-60}" 9 || {
+			echo "lfrTools: another lfrTools command still edits the IntelliJ settings; left them alone" >&2
+
+			exit 1
+		}
+
+		"$@"
+	) 9>"${config_root}/.lfr-idea.lock"
+}
+
 # Drop the map entry keyed by $2 from the IntelliJ options file $1, in both the shapes
 # IntelliJ writes: a one-line self-closing entry (trusted-paths.xml) and a block ending
 # at a </entry> indented like its opening tag (recentProjects.xml). Echoes the entry's
@@ -1772,7 +1804,7 @@ _lfrWorktreeRemoveIdeaProject() {
 		config_dir="${recent%/options/recentProjects.xml}"
 
 		for key in "${keys[@]}"; do
-			if id="$(_lfrWorktreeRemoveIdeaEntry "${recent}" "${key}")"; then
+			if id="$(_lfrWorktreeIdeaLocked _lfrWorktreeRemoveIdeaEntry "${recent}" "${key}")"; then
 				echo "${caller}: ${config_dir##*/} forgot the project ${dir}" >&2
 
 				# The workspace file holds the project's open editors, run configurations
@@ -1784,11 +1816,11 @@ _lfrWorktreeRemoveIdeaProject() {
 
 			# A moved or renamed project has no Welcome screen entry at its old path any
 			# more, but its trusted path and its Open File history can still be there.
-			if _lfrWorktreeRemoveIdeaEntry "${config_dir}/options/trusted-paths.xml" "${key}" >/dev/null; then
+			if _lfrWorktreeIdeaLocked _lfrWorktreeRemoveIdeaEntry "${config_dir}/options/trusted-paths.xml" "${key}" >/dev/null; then
 				echo "${caller}: ${config_dir##*/} forgot the trusted path ${dir}" >&2
 			fi
 
-			_lfrWorktreeRemoveIdeaRecentFile "${config_dir}/options/other.xml" "${key}"
+			_lfrWorktreeIdeaLocked _lfrWorktreeRemoveIdeaRecentFile "${config_dir}/options/other.xml" "${key}"
 		done
 
 		rm -f "${config_dir}/tasks/${slug}.tasks.zip" "${config_dir}/tasks/${slug}.contexts.zip"
@@ -3080,10 +3112,10 @@ lfrWorktreeRename() {
 	_lfrWorktreeIdeaName "${new_dir}"
 
 	if [ -n "${idea_clear}" ]; then
-		_lfrWorktreeIdeaTrustProject "${dir}" "${new_dir}" lfrWorktreeRename
+		_lfrWorktreeIdeaLocked _lfrWorktreeIdeaTrustProject "${dir}" "${new_dir}" lfrWorktreeRename
 		_lfrWorktreeIdeaMoveTaskState "${dir}" "${new_dir}" lfrWorktreeRename
 		_lfrWorktreeRemoveIdeaProject "${dir}" lfrWorktreeRename
-		_lfrWorktreeIdeaRecentProject "${new_dir}" lfrWorktreeRename
+		_lfrWorktreeIdeaLocked _lfrWorktreeIdeaRecentProject "${new_dir}" lfrWorktreeRename
 	elif [ -n "${idea_listed}" ]; then
 		echo "lfrWorktreeRename: IntelliJ still lists ${dir}; once it is closed run lfrWorktreeIdeaClean, then lfrWorktreeIdeaInit ${new_branch} --recent" >&2
 	fi
@@ -3849,11 +3881,11 @@ lfrWorktreeIdeaInit() {
 		_lfrWorktreeIdeaWaitClosed lfrWorktreeIdeaInit || return 1
 
 		if src="$(cd "${src}" 2>/dev/null && pwd)" && [ "${dir}" != "${src}" ]; then
-			_lfrWorktreeIdeaTrustProject "${src}" "${dir}" lfrWorktreeIdeaInit
+			_lfrWorktreeIdeaLocked _lfrWorktreeIdeaTrustProject "${src}" "${dir}" lfrWorktreeIdeaInit
 		fi
 
 		_lfrWorktreeIdeaName "${dir}"
-		_lfrWorktreeIdeaRecentProject "${dir}"
+		_lfrWorktreeIdeaLocked _lfrWorktreeIdeaRecentProject "${dir}"
 
 		return
 	fi
@@ -3946,7 +3978,7 @@ lfrWorktreeIdeaInit() {
 
 	_lfrWorktreeIdeaRunConfigurations "${src}" "${dir}" || return 1
 
-	_lfrWorktreeIdeaTrustProject "${src}" "${dir}" lfrWorktreeIdeaInit
+	_lfrWorktreeIdeaLocked _lfrWorktreeIdeaTrustProject "${src}" "${dir}" lfrWorktreeIdeaInit
 
-	_lfrWorktreeIdeaRecentProject "${dir}"
+	_lfrWorktreeIdeaLocked _lfrWorktreeIdeaRecentProject "${dir}"
 }

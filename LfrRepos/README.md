@@ -537,6 +537,11 @@ of them), `index/dirty-file-queues`, `log/indexing-diagnostic`, `Maven/Projects`
 `semantic-search`, `testHistory`, `vcs-log` and `vcs-users` are all covered by
 the one rule, along with whatever a later IDE version adds.
 
+Each edit of an IntelliJ options file holds one lock,
+`~/.config/JetBrains/.lfr-idea.lock`, so two commands that run at the same time do
+not break the file. A command waits for 60 seconds (`LFR_IDEA_LOCK_WAIT` changes
+it). If the lock is still taken, the command leaves the file alone and says so.
+
 The task state is the exception, keyed by the project's directory name with every
 non-alphanumeric turned into an underscore, so it is addressable by neither the
 path nor the hash. The name alone is the whole key, so the two same-named
