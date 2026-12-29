@@ -901,6 +901,186 @@ class IdeaInitLaterTest(LfrWorktreeTestCase):
 		self.assertIn(new_home + "/portal", read(self.recent_file))
 		self.assertNotIn(home + "/portal", read(self.recent_file))
 
+	def listed_worktree(self, branch="LPD-1"):
+		"""A worktree that IntelliJ lists, with its trust answer and its task state."""
+
+		home = self.make_worktree(branch)
+		options = os.path.dirname(self.recent_file)
+
+		write(os.path.join(home, "portal", ".idea", "modules.xml"))
+		write(
+			self.recent_file,
+			"<application>\n  <map>\n    <entry key=\"%s/portal\">\n      <value />\n"
+			"    </entry>\n  </map>\n</application>" % home)
+		write(
+			os.path.join(options, "trusted-paths.xml"),
+			"<application>\n  <map>\n    <entry key=\"%s\" value=\"true\" />\n"
+			"    <entry key=\"%s/portal\" value=\"false\" />\n  </map>\n</application>" % (
+				self.clone, home))
+		write(self.task_file(branch), "tasks of " + branch)
+
+		return home
+
+	def task_file(self, branch):
+		return os.path.join(
+			os.path.dirname(os.path.dirname(self.recent_file)), "tasks",
+			"liferay_portal_%s.tasks.zip" % branch.replace("-", "_"))
+
+	def rename(self, running, old, new):
+		result = self.run_idea(
+			running, "LFR_IDEA_TEMPLATE=\"%s\" lfrWorktreeRename %s %s </dev/null" % (
+				self.clone, old, new))
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return result
+
+	def assert_moved(self, home, new_home, branch, new_branch):
+		trusted = read(os.path.join(os.path.dirname(self.recent_file), "trusted-paths.xml"))
+
+		self.assertIn(new_home + "/portal\"", read(self.recent_file))
+		self.assertNotIn(home + "/portal\"", read(self.recent_file))
+		self.assertIn("<entry key=\"%s/portal\" value=\"false\" />" % new_home, trusted)
+		self.assertNotIn(home + "/portal\"", trusted)
+		self.assertEqual("tasks of " + branch, read(self.task_file(new_branch)))
+		self.assertFalse(os.path.exists(self.task_file(branch)))
+
+	def test_rename_moves_the_trust_answer_and_the_task_state_later(self):
+		home = self.listed_worktree()
+
+		self.rename(self.RUNNING, "LPD-1", "LPD-2")
+		self.timer(self.RUNNING)
+
+		self.assertTrue(os.path.exists(self.task_file("LPD-1")))
+
+		self.timer(self.CLOSED)
+		self.timer(self.CLOSED)
+
+		self.assert_moved(home, self.home_of("LPD-2"), "LPD-1", "LPD-2")
+
+	def test_two_renames_move_the_state_to_the_last_name(self):
+		home = self.listed_worktree()
+
+		self.rename(self.RUNNING, "LPD-1", "LPD-2")
+		self.rename(self.RUNNING, "LPD-2", "LPD-3")
+		self.timer(self.CLOSED)
+		self.timer(self.CLOSED)
+
+		self.assert_moved(home, self.home_of("LPD-3"), "LPD-1", "LPD-3")
+
+	def test_a_manual_clean_moves_the_state_before_it_clears_the_old_project(self):
+		home = self.listed_worktree()
+
+		self.rename(self.RUNNING, "LPD-1", "LPD-2")
+
+		result = self.run_idea(self.CLOSED, "lfrWorktreeIdeaClean")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assert_moved(home, self.home_of("LPD-2"), "LPD-1", "LPD-2")
+		self.assertFalse(os.path.exists(self.queue))
+
+	def test_keeps_the_rename_when_intellij_starts_before_its_turn(self):
+		home = self.listed_worktree()
+
+		self.rename(self.RUNNING, "LPD-1", "LPD-2")
+
+		before = read(self.queue)
+
+		# Closed at the first check of the timer, then running.
+		self.timer('[ -e "${T}/checked" ] || { : >"${T}/checked"; return 1; }')
+
+		self.assertEqual(before, read(self.queue))
+		self.assertTrue(os.path.exists(self.task_file("LPD-1")))
+
+		self.timer(self.CLOSED)
+		self.timer(self.CLOSED)
+
+		self.assert_moved(home, self.home_of("LPD-2"), "LPD-1", "LPD-2")
+
+	def test_clears_nothing_while_another_command_holds_the_queue(self):
+		self.listed_worktree()
+		self.rename(self.RUNNING, "LPD-1", "LPD-2")
+		self.timer(self.RUNNING)
+
+		with open(os.path.join(os.path.dirname(self.queue), ".idea-init.lock"), "w") as lock:
+			fcntl.flock(lock, fcntl.LOCK_EX)
+
+			for command in ("lfrWorktreeIdeaClean --timer", "lfrWorktreeIdeaClean"):
+				result = self.run_idea(self.CLOSED, "LFR_IDEA_LOCK_WAIT=1 " + command)
+
+				self.assertEqual(1, result.returncode)
+				self.assertIn("another lfrTools command", result.stderr)
+
+		self.assertTrue(os.path.exists(self.task_file("LPD-1")))
+		self.assertTrue(os.path.exists(self.queue))
+
+	def test_rename_keeps_an_init_that_waits(self):
+		# One rename with IntelliJ open, and one after it closed but before the timer ran.
+		for running, old, new in (
+				(self.RUNNING, "LPD-4", "LPD-5"), (self.CLOSED, "LPD-6", "LPD-7")):
+			with self.subTest(old=old):
+				home = self.make_worktree(old)
+
+				self.run_idea(
+					self.RUNNING, "lfrWorktreeIdeaInit \"%s/portal\" \"%s\" </dev/null" % (
+						home, self.clone))
+				self.rename(running, old, new)
+
+				result = self.timer(self.CLOSED)
+				new_dir = os.path.join(self.home_of(new), "portal")
+
+				self.assertNotIn("is gone", result.stderr)
+				self.assertTrue(
+					os.path.exists(os.path.join(new_dir, ".idea", "modules.xml")))
+				self.assertIn(new_dir, read(self.recent_file))
+
+	def test_rename_leaves_the_init_of_another_worktree(self):
+		self.make_worktree("LPD-1")
+		self.make_worktree("LPD-10")
+
+		line = "%s/portal\t%s\t\t\n" % (self.home_of("LPD-10"), self.clone)
+
+		write(self.queue, line)
+
+		self.rename(self.RUNNING, "LPD-1", "LPD-2")
+
+		self.assertEqual(line, read(self.queue))
+
+	def test_remove_names_the_timer_only_when_it_is_installed(self):
+		self.make_worktree("LPD-1")
+		self.make_worktree("LPD-2")
+
+		result = self.run_idea(self.RUNNING, "lfrWorktreeRemove LPD-1 </dev/null")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("lfr-idea-clean.timer clears", result.stderr)
+		self.assertNotIn("run lfrWorktreeIdeaClean", result.stderr)
+
+		os.remove(self.timer_unit)
+
+		result = self.run_idea(self.RUNNING, "lfrWorktreeRemove LPD-2 </dev/null")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertIn("run lfrWorktreeIdeaClean", result.stderr)
+
+	def test_task_state_follows_the_name_of_the_project(self):
+		home = self.listed_worktree()
+		portal = os.path.join(os.path.dirname(self.task_file("LPD-1")), "portal.tasks.zip")
+
+		# A project with the name "portal" and another worktree own these.
+		write(portal, "other")
+		write(self.task_file("LPD-10"), "other")
+
+		self.rename(self.CLOSED, "LPD-1", "LPD-2")
+		self.assert_moved(home, self.home_of("LPD-2"), "LPD-1", "LPD-2")
+
+		result = self.run_idea(self.CLOSED, "lfrWorktreeRemove LPD-2 --force </dev/null")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertFalse(os.path.exists(self.task_file("LPD-2")))
+		self.assertEqual("other", read(portal))
+		self.assertEqual("other", read(self.task_file("LPD-10")))
+
 
 class IdeaLockTest(LfrWorktreeTestCase):
 	"""Commands that run at the same time do not break or lose the IntelliJ settings."""

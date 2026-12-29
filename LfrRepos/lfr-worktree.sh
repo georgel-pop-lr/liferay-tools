@@ -1776,6 +1776,22 @@ _lfrWorktreeRemoveIdeaRecentFile() {
 	rm -f "${tmp}"
 }
 
+# Echo the name that the task-management plugin gives the state files of the project $1:
+# the name of the project, with each character that is not a letter or a digit as an
+# underscore. It is the one piece of state that neither the path nor the hash finds.
+#
+# The name of a portal/ checkout is that of its home folder (_lfrWorktreeIdeaName). The
+# project can be gone, so read the name off the path and not from .idea/.name.
+_lfrWorktreeIdeaTaskKey() {
+	local dir="${1%/}"
+
+	[ "${dir##*/}" = portal ] && dir="${dir%/*}"
+
+	dir="${dir##*/}"
+
+	printf '%s\n' "${dir//[^[:alnum:]]/_}"
+}
+
 # Make every IntelliJ forget the project at $1 and delete its caches. $2 is the calling
 # command, used only to prefix the messages. Each IDE version keeps its own state, so
 # this walks all of them.
@@ -1791,11 +1807,8 @@ _lfrWorktreeRemoveIdeaProject() {
 	"${HOME}"/*) keys+=("\$USER_HOME\$/${dir#"${HOME}"/}") ;;
 	esac
 
-	# The task-management plugin keys its state by the project's directory name with
-	# every non-alphanumeric turned into an underscore, the one piece of per-project
-	# state addressable by neither the path nor the hash.
-	local slug="${dir##*/}"
-	slug="${slug//[^[:alnum:]]/_}"
+	local slug
+	slug="$(_lfrWorktreeIdeaTaskKey "${dir}")"
 
 	local cache config_dir id key recent size
 	for recent in "${config_root}"/*/options/recentProjects.xml; do
@@ -1844,6 +1857,19 @@ _lfrWorktreeRemoveIdeaProject() {
 	done < <(find "${cache_root}" -maxdepth 6 -name "*${hash}*" -prune -print 2>/dev/null)
 }
 
+_lfrWorktreeIdeaTimerInstalled() {
+	[ -f "${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/lfr-idea-clean.timer" ]
+}
+
+# Echo what clears a gone project after IntelliJ closes: the timer, or you.
+_lfrWorktreeIdeaCleanHint() {
+	if _lfrWorktreeIdeaTimerInstalled; then
+		echo "lfr-idea-clean.timer clears the gone projects within 20 minutes after you close it"
+	else
+		echo "run lfrWorktreeIdeaClean once you close it"
+	fi
+}
+
 # Deal with a running IntelliJ before touching its state: offer to close it, and say
 # what happens if it stays. $1 is the calling command, used to prefix the messages.
 # Returns 0 when IntelliJ is not running any more and its state is safe to edit, 1 when
@@ -1873,7 +1899,7 @@ _lfrWorktreeIdeaCloseOrRefuse() {
 	fi
 
 	if ! _lfrConfirm "${caller}: IntelliJ is running and would write the projects back on exit. Close it now?"; then
-		echo "${caller}: leaving IntelliJ alone; run lfrWorktreeIdeaClean once you close it" >&2
+		echo "${caller}: leaving IntelliJ alone; $(_lfrWorktreeIdeaCleanHint)" >&2
 
 		return 1
 	fi
@@ -1898,7 +1924,7 @@ _lfrWorktreeIdeaCloseOrRefuse() {
 	waited=0
 	while _lfrWorktreeIdeaRunning; do
 		if [ "${waited}" -ge 60 ]; then
-			echo "${caller}: IntelliJ is still up after 60s, most likely asking about unsaved work; finish that and run lfrWorktreeIdeaClean" >&2
+			echo "${caller}: IntelliJ is still up after 60s, most likely asking about unsaved work; $(_lfrWorktreeIdeaCleanHint)" >&2
 
 			return 1
 		fi
@@ -2134,19 +2160,74 @@ _lfrWorktreeIdeaOrphansTwice() {
 
 # Keep an lfrWorktreeIdeaInit that a running IntelliJ stops, for the next run of the timer:
 # the worktree $1, the source clone $2, and $3, which is --recent or empty. $4 is the
-# calling command. Returns 1 when the timer is not installed, since nothing would read the
+# calling command. $5 is the old folder of a renamed worktree, whose trust answer and
+# task state must move before the clean deletes them. Returns 1 when the timer is not installed, since nothing would read the
 # queue then.
 _lfrWorktreeIdeaInitLater() {
 	local caller="${4:-lfrWorktreeIdeaInit}"
 	local state_dir="${XDG_STATE_HOME:-${HOME}/.local/state}/lfrTools"
 
-	[ -f "${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/lfr-idea-clean.timer" ] || return 1
+	_lfrWorktreeIdeaTimerInstalled || return 1
 
 	mkdir -p "${state_dir}" || return 1
 
-	printf '%s\t%s\t%s\n' "${1}" "${2}" "${3-}" >>"${state_dir}/idea-init" || return 1
+	printf '%s\t%s\t%s\t%s\n' "${1}" "${2}" "${3-}" "${5-}" >>"${state_dir}/idea-init" || return 1
 
 	echo "${caller}: IntelliJ is running, so lfr-idea-clean.timer sets up the project ${1} within 10 minutes after you close it" >&2
+}
+
+# Run the command "$@", one of the functions below that rewrite the queue, under one lock:
+# the timer, a clean by hand, and a rename can come at the same time.
+#
+# An init that runs under it takes _lfrWorktreeIdeaLocked too, so this is a different lock.
+_lfrWorktreeIdeaQueueLocked() {
+	local state_dir="${XDG_STATE_HOME:-${HOME}/.local/state}/lfrTools"
+
+	# No folder, so no queue.
+	[ -d "${state_dir}" ] || return 0
+
+	if ! command -v flock >/dev/null 2>&1; then
+		"$@"
+
+		return
+	fi
+
+	(
+		flock -w "${LFR_IDEA_LOCK_WAIT:-60}" 8 || {
+			echo "lfrTools: another lfrTools command still runs the kept lfrWorktreeIdeaInit commands" >&2
+
+			exit 1
+		}
+
+		"$@"
+	) 8>"${state_dir}/.idea-init.lock"
+}
+
+# Give each kept init of the worktree $1 its new folder $2. Without this, the timer finds
+# the old folder gone and drops the init.
+_lfrWorktreeIdeaInitMoved() {
+	local queue="${XDG_STATE_HOME:-${HOME}/.local/state}/lfrTools/idea-init"
+	local file
+
+	for file in "${queue}" "${queue}.run"; do
+		[ -f "${file}" ] || continue
+
+		dir="${1}" new_dir="${2}" awk '
+			BEGIN {
+				FS = OFS = "\t"
+			}
+
+			{
+				for (i = 1; i <= 2; i++) {
+					if ($i == ENVIRON["dir"]) {
+						$i = ENVIRON["new_dir"]
+					}
+				}
+
+				print
+			}
+		' "${file}" >"${file}.new" && mv "${file}.new" "${file}"
+	done
 }
 
 # Run each lfrWorktreeIdeaInit that _lfrWorktreeIdeaInitLater kept, if its worktree still
@@ -2157,7 +2238,7 @@ _lfrWorktreeIdeaInitLater() {
 # for the next one. An init that IntelliJ stops again puts its own line back.
 _lfrWorktreeIdeaInitPending() {
 	local queue="${XDG_STATE_HOME:-${HOME}/.local/state}/lfrTools/idea-init"
-	local dir line rest src
+	local dir line old_dir recent rest src
 
 	# The lines of a run that was cut short, by a shutdown for example.
 	if [ -f "${queue}.run" ]; then
@@ -2173,6 +2254,20 @@ _lfrWorktreeIdeaInitPending() {
 		dir="${line%%$'\t'*}"
 		rest="${line#*$'\t'}"
 		src="${rest%%$'\t'*}"
+		rest="${rest#*$'\t'}"
+		recent="${rest%%$'\t'*}"
+		old_dir=""
+
+		case "${rest}" in
+		*$'\t'*) old_dir="${rest#*$'\t'}" ;;
+		esac
+
+		# IntelliJ started, so keep the whole line, with the old folder in it.
+		if _lfrWorktreeIdeaRunning; then
+			printf '%s\n' "${line}" >>"${queue}"
+
+			continue
+		fi
 
 		if [ "$(git -C "${dir}" rev-parse --show-toplevel 2>/dev/null)" != "${dir}" ]; then
 			echo "lfrWorktreeIdeaInit: the worktree ${dir} is gone, so it gets no IntelliJ project" >&2
@@ -2180,7 +2275,12 @@ _lfrWorktreeIdeaInitPending() {
 			continue
 		fi
 
-		if [ "${rest#*$'\t'}" = --recent ]; then
+		if [ -n "${old_dir}" ]; then
+			_lfrWorktreeIdeaLocked _lfrWorktreeIdeaTrustProject "${old_dir}" "${dir}" lfrWorktreeRename
+			_lfrWorktreeIdeaMoveTaskState "${old_dir}" "${dir}" lfrWorktreeRename
+		fi
+
+		if [ "${recent}" = --recent ]; then
 			lfrWorktreeIdeaInit "${dir}" "${src}" --recent </dev/null
 		else
 			lfrWorktreeIdeaInit "${dir}" "${src}" </dev/null
@@ -2216,10 +2316,14 @@ lfrWorktreeIdeaClean() {
 			return 0
 		fi
 
-		_lfrWorktreeIdeaInitPending
+		# If this fails, a rename can still wait for the state that the loop below deletes.
+		_lfrWorktreeIdeaQueueLocked _lfrWorktreeIdeaInitPending || return 1
 		;;
 	"")
 		_lfrWorktreeIdeaCloseOrRefuse lfrWorktreeIdeaClean || return 1
+
+		# A rename that waits must move the state of its old folder before this deletes it.
+		_lfrWorktreeIdeaQueueLocked _lfrWorktreeIdeaInitPending || return 1
 
 		mapfile -t orphans < <(_lfrWorktreeIdeaOrphans)
 		;;
@@ -2757,7 +2861,7 @@ lfrWorktreeRemove() {
 	if [ -n "${idea_clear}" ]; then
 		_lfrWorktreeRemoveIdeaProject "${dir}" lfrWorktreeRemove
 	else
-		echo "lfrWorktreeRemove: IntelliJ still lists ${dir}; run lfrWorktreeIdeaClean once it is closed" >&2
+		echo "lfrWorktreeRemove: IntelliJ still lists ${dir}; $(_lfrWorktreeIdeaCleanHint)" >&2
 	fi
 
 	# The bundle belongs to this worktree alone, so it goes with it. A built one is
@@ -2906,8 +3010,9 @@ _lfrWorktreeRenameHelp() {
 
 		IntelliJ only comes into it when it already lists the project, and then you get
 		the same offer to close it lfrWorktreeRemove makes, since it writes its options
-		back from memory on exit. Decline and the rename still happens, with the two
-		commands that finish that half printed.
+		back from memory on exit. Decline and the rename still happens, and the timer of
+		lfrWorktreeIdeaClean --install finishes that half after you close IntelliJ.
+		Without the timer, the two commands that finish it are printed.
 
 		Never touched: the remote branch, which keeps the old name until you push the
 		new one yourself, and the database when --keep-database says so.
@@ -3302,6 +3407,10 @@ lfrWorktreeRename() {
 
 	_lfrWorktreeIdeaName "${new_dir}"
 
+	if [ "${new_dir}" != "${dir}" ]; then
+		_lfrWorktreeIdeaQueueLocked _lfrWorktreeIdeaInitMoved "${dir}" "${new_dir}"
+	fi
+
 	if [ -n "${idea_clear}" ]; then
 		_lfrWorktreeIdeaLocked _lfrWorktreeIdeaTrustProject "${dir}" "${new_dir}" lfrWorktreeRename
 		_lfrWorktreeIdeaMoveTaskState "${dir}" "${new_dir}" lfrWorktreeRename
@@ -3310,7 +3419,7 @@ lfrWorktreeRename() {
 	elif [ -n "${idea_listed}" ]; then
 		_lfrWorktreeIdeaInitLater "${new_dir}" \
 			"${LFR_IDEA_TEMPLATE:-${LFR_WORKTREE_ROOT:-${HOME}/liferay/repos}/liferay-portal}" \
-			--recent lfrWorktreeRename ||
+			--recent lfrWorktreeRename "${dir}" ||
 			echo "lfrWorktreeRename: IntelliJ still lists ${dir}; once it is closed run lfrWorktreeIdeaClean, then lfrWorktreeIdeaInit ${new_branch} --recent" >&2
 	fi
 
@@ -3735,7 +3844,7 @@ _lfrWorktreeIdeaTrustProject() {
 # that removal, which is what keeps the removal's one job intact: with the files moved,
 # its rm finds nothing under the old name and deletes nothing.
 #
-# Nothing is ever overwritten, and the reason is the key. It is the directory's name
+# Nothing is ever overwritten, and the reason is the key. It is the project's name
 # alone, never its path, so a worktree of the same name under another repo root shares
 # the file, and a zip already sitting under the new name can belong to a project that is
 # still there. It can also simply have outlived a worktree that went away by some route
@@ -3746,11 +3855,9 @@ _lfrWorktreeIdeaMoveTaskState() {
 	local dir="${1}" new_dir="${2}" caller="${3}"
 	local config_root="${XDG_CONFIG_HOME:-${HOME}/.config}/JetBrains"
 
-	local slug="${dir##*/}"
-	slug="${slug//[^[:alnum:]]/_}"
-
-	local new_slug="${new_dir##*/}"
-	new_slug="${new_slug//[^[:alnum:]]/_}"
+	local new_slug slug
+	slug="$(_lfrWorktreeIdeaTaskKey "${dir}")"
+	new_slug="$(_lfrWorktreeIdeaTaskKey "${new_dir}")"
 
 	# Both names share one key, so there is nothing to move and the state is already
 	# where it belongs.

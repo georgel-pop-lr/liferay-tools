@@ -429,14 +429,18 @@ dropped:
 
 Neither is ever written over something already under the new name. A task zip
 there can belong to a project that is still around, because that state is keyed
-by a directory's name alone, so it is left as it is and the old one is deleted
+by a project's name alone, so it is left as it is and the old one is deleted
 with the rest.
 
-Answer no and the rename still happens, with the two commands that finish that
-half printed: `lfrWorktreeIdeaClean`, then `lfrWorktreeIdeaInit <new> --recent`.
-That route drops the trust answer and the task state along with the rest of the
-old path's state, so IntelliJ asks about the renamed project once when you open
-it.
+Answer no and the rename still happens. If `lfrWorktreeIdeaClean --install` set up
+the timer, the timer finishes that half within 10 minutes after you close
+IntelliJ, and it moves the trust answer and the task state too. An
+`lfrWorktreeIdeaInit` that waits for the timer gets the new folder.
+
+Without the timer, the two commands that finish that half are printed:
+`lfrWorktreeIdeaClean`, then `lfrWorktreeIdeaInit <new> --recent`. That route drops
+the trust answer and the task state along with the rest of the old path's state,
+so IntelliJ asks about the renamed project once when you open it.
 
 The remote is left alone: the branch keeps tracking the ref it was pushed to
 under its old name, which is printed at the end, so pushing the new name and
@@ -542,8 +546,9 @@ Each edit of an IntelliJ options file holds one lock,
 not break the file. A command waits for 60 seconds (`LFR_IDEA_LOCK_WAIT` changes
 it). If the lock is still taken, the command leaves the file alone and says so.
 
-The task state is the exception, keyed by the project's directory name with every
-non-alphanumeric turned into an underscore, so it is addressable by neither the
+The task state is the exception, keyed by the project's name with every
+non-alphanumeric turned into an underscore (`liferay_portal_LPD_1` for the checkout
+`liferay-portal-LPD-1/portal`, which has the name of its home folder), so it is addressable by neither the
 path nor the hash. The name alone is the whole key, so the two same-named
 projects above share one file, which is why `lfrWorktreeRename` moves that state
 but never writes over a copy already sitting under the new name.
@@ -563,7 +568,7 @@ up after 60 seconds, which usually means the IDE is asking about unsaved work.
 
 Answer no and nothing of IntelliJ's is touched; `lfrWorktreeRemove` still removes the
 worktree, the branch and the bundle, and `lfrWorktreeIdeaClean` finishes the other half
-whenever you close the IDE. Only `y` and `n` count, so a bare Enter or a typo asks
+whenever you close the IDE: by itself with the timer, or by hand without it. Only `y` and `n` count, so a bare Enter or a typo asks
 again rather than deciding for you. With no terminal to ask at, a script or a pipe,
 there is no prompt and both fall back to refusing.
 
@@ -637,7 +642,8 @@ again while the IDE is still up; an `n` stops with nothing done.
 After an `n`, or with no terminal to ask at, the command goes into the queue
 `~/.local/state/lfrTools/idea-init`, if `lfrWorktreeIdeaClean --install` set up the
 timer. The timer runs it within 10 minutes after you close IntelliJ. If the worktree
-is gone by then, the timer drops it. `lfrWorktreeRename` uses the same queue. A
+is gone by then, the timer drops it. `lfrWorktreeRename` uses the same queue, and
+`lfrWorktreeIdeaClean` by hand also runs what waits there. A
 `--redo` never goes there, because it deletes `.idea`.
 
 The run configurations are written to `.idea/runConfigurations`, one file each,
