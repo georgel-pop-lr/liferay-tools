@@ -1030,6 +1030,88 @@ class IdeaInitLaterTest(LfrWorktreeTestCase):
 				self.assertFalse(os.path.exists(self.queue))
 				self.assertFalse(os.path.exists(self.queue + ".run"))
 
+	def notifications(self, command="lfrWorktreeIdeaClean --timer", running=CLOSED):
+		"""Run the command, and give the arguments of each notification: the fake ID is 7."""
+
+		path = os.path.join(self.root, "notifications")
+
+		write(path)
+
+		result = self.run_idea(
+			running,
+			"notify-send() { echo \"$*\" >>\"%s\"; echo 7; }\n%s" % (path, command))
+
+		self.assertNotIn("\n7\n", "\n" + result.stdout)
+
+		return result, read(path).splitlines()
+
+	def test_the_timer_tells_when_the_project_is_not_ready_and_when_it_is(self):
+		self.init(self.RUNNING)
+
+		_, lines = self.notifications(running=self.RUNNING)
+
+		self.assertEqual([], lines)
+
+		result, lines = self.notifications()
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual(2, len(lines), lines)
+		self.assertIn("--urgency=critical", lines[0])
+		self.assertIn("Do not open target in IntelliJ yet", lines[0])
+		self.assertIn("--urgency=critical", lines[1])
+		self.assertIn("--replace-id=7", lines[1])
+		self.assertIn("target is ready for IntelliJ", lines[1])
+
+		_, lines = self.notifications()
+
+		self.assertEqual([], lines)
+
+	def test_the_timer_tells_that_a_failed_project_is_not_ready(self):
+		broken = os.path.join(self.root, "broken")
+
+		os.makedirs(broken)
+		write(self.queue, "%s\t%s\t\t\n" % (self.target, broken))
+
+		result, lines = self.notifications()
+
+		self.assertEqual(1, result.returncode)
+		self.assertEqual(2, len(lines), lines)
+		self.assertIn("--replace-id=7", lines[1])
+		self.assertIn("target did not get its IntelliJ project", lines[1])
+
+	def test_the_timer_does_not_say_ready_when_intellij_starts_before_the_copy(self):
+		self.init(self.RUNNING)
+
+		_, lines = self.notifications(running='[ -s "${T}/notifications" ]')
+
+		self.assertEqual((False, False), self.has_project())
+		self.assertEqual(2, len(lines), lines)
+		self.assertIn("target still waits for its IntelliJ project", lines[1])
+		self.assertTrue(os.path.exists(self.queue))
+
+	def test_no_notification_for_an_entry_alone_or_a_clean_by_hand(self):
+		self.init(self.RUNNING)
+
+		_, lines = self.notifications("lfrWorktreeIdeaClean")
+
+		self.assertEqual((True, True), self.has_project())
+		self.assertEqual([], lines)
+
+		self.init(self.RUNNING, "--recent")
+
+		_, lines = self.notifications()
+
+		self.assertEqual([], lines)
+
+	def test_a_failed_notification_does_not_stop_the_init(self):
+		self.init(self.RUNNING)
+
+		result = self.run_idea(
+			self.CLOSED, "notify-send() { return 1; }\nlfrWorktreeIdeaClean --timer")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+		self.assertEqual((True, True), self.has_project())
+
 	def test_a_project_made_by_hand_meanwhile_is_not_a_failure(self):
 		self.init(self.RUNNING)
 		write(os.path.join(self.target, ".idea", "modules.xml"), "own")

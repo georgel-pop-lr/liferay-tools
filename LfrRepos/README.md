@@ -589,6 +589,10 @@ removal quietly had its work undone on the next IDE exit.
 | `lfrWorktreeIdeaClean --uninstall` | Remove that timer. |
 | `lfrWorktreeIdeaClean --timer` | What the timer runs. Asks nothing and does nothing while IntelliJ runs. Also runs each `lfrWorktreeIdeaInit` that a running IntelliJ stopped. |
 
+While the timer copies the project of a kept `lfrWorktreeIdeaInit`, a desktop
+notification tells you not to open that worktree yet. It stays on the screen, and it
+changes when the project is ready. A run with nothing to copy sends no notification.
+
 If a run of the timer fails, for example because a kept `lfrWorktreeIdeaInit` failed,
 you get a desktop notification. A failed init does not run again by itself. A drive
 that is not mounted yet only skips the run. The log of each run:

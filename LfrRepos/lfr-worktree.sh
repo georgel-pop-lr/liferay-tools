@@ -2072,8 +2072,10 @@ _lfrWorktreeIdeaCleanHelp() {
 		                            projects that the run before also found gone.
 		                            It also runs each lfrWorktreeIdeaInit that a
 		                            running IntelliJ stopped, if the worktree
-		                            still exists. If a run fails, you get a
-		                            desktop notification. The log is in
+		                            still exists. A desktop notification tells
+		                            you when it copies a project, when the
+		                            project is ready, and if a run fails. The
+		                            log is in
 		                            journalctl --user -u lfr-idea-clean.service
 
 		lfrWorktreeRemove already does this for the worktree it removes, so this is
@@ -2227,6 +2229,15 @@ _lfrWorktreeIdeaQueueLocked() {
 	) 8>"${state_dir}/.idea-init.lock"
 }
 
+# Send a desktop notification, and echo its ID: $1 is the ID of the notification to
+# replace, or empty, $2 the title, and $3 the text. It is critical, so that it stays on the
+# screen. A notification that fails must not stop the init, so this returns 0.
+_lfrWorktreeIdeaNotify() {
+	notify-send --app-name=lfrTools --print-id ${1:+"--replace-id=${1}"} --urgency=critical "${2}" "${3}" 2>/dev/null
+
+	return 0
+}
+
 # Give each kept init of the worktree $1 its new folder $2. Without this, the timer finds
 # the old folder gone and drops the init.
 _lfrWorktreeIdeaInitMoved() {
@@ -2264,8 +2275,9 @@ _lfrWorktreeIdeaInitMoved() {
 # Returns 1 when the queue cannot be read, and 2 when it was read but an init failed. A
 # failed init does not come back: the next run would fail in the same way.
 _lfrWorktreeIdeaInitPending() {
+	local notify="${1-}"
 	local queue="${XDG_STATE_HOME:-${HOME}/.local/state}/lfrTools/idea-init"
-	local dir line old_dir recent rest src
+	local dir line name notification old_dir recent rest src
 	local rc=0
 
 	# The lines of a run that was cut short, by a shutdown for example.
@@ -2315,8 +2327,29 @@ _lfrWorktreeIdeaInitPending() {
 			recent=--recent
 		fi
 
-		if ! lfrWorktreeIdeaInit "${dir}" "${src}" ${recent:+"${recent}"} </dev/null; then
+		# The copy can take a minute, and an IntelliJ that opens the worktree before its end
+		# reads a part of the project. The entry alone (--recent) is written at once.
+		name=""
+
+		if [ -n "${notify}" ] && [ -z "${recent}" ]; then
+			name="${dir%/portal}"
+			name="${name##*/}"
+			notification="$(_lfrWorktreeIdeaNotify "" "Do not open ${name} in IntelliJ yet" "lfr-idea-clean.timer copies its project. This message changes when the project is ready.")"
+		fi
+
+		if lfrWorktreeIdeaInit "${dir}" "${src}" ${recent:+"${recent}"} </dev/null; then
+			if [ -z "${name}" ]; then
+				:
+			elif [ -f "${dir}/.idea/modules.xml" ]; then
+				_lfrWorktreeIdeaNotify "${notification}" "${name} is ready for IntelliJ" "If you already opened it, close the project and open it again." >/dev/null
+			else
+				# IntelliJ started after the check above, so the init went back to the queue.
+				_lfrWorktreeIdeaNotify "${notification}" "${name} still waits for its IntelliJ project" "IntelliJ started. The timer copies the project after you close IntelliJ." >/dev/null
+			fi
+		else
 			echo "lfrWorktreeIdeaInit: ${dir} did not get its IntelliJ project; fix the error above, then run lfrWorktreeIdeaInit ${dir}" >&2
+
+			[ -z "${name}" ] || _lfrWorktreeIdeaNotify "${notification}" "${name} did not get its IntelliJ project" "See: journalctl --user -u lfr-idea-clean.service --since today" >/dev/null
 
 			rc=2
 		fi
@@ -2355,7 +2388,7 @@ lfrWorktreeIdeaClean() {
 		fi
 
 		# If this fails, a rename can still wait for the state that the loop below deletes.
-		_lfrWorktreeIdeaQueueLocked _lfrWorktreeIdeaInitPending || rc="$?"
+		_lfrWorktreeIdeaQueueLocked _lfrWorktreeIdeaInitPending --notify || rc="$?"
 		[ "${rc}" != 1 ] || return 1
 		;;
 	"")
