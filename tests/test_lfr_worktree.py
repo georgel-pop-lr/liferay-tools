@@ -997,6 +997,48 @@ class IdeaInitLaterTest(LfrWorktreeTestCase):
 
 		self.assert_moved(home, self.home_of("LPD-2"), "LPD-1", "LPD-2")
 
+	def test_a_failed_init_fails_the_run_but_stops_nothing_else(self):
+		broken = os.path.join(self.root, "broken")
+		gone = os.path.join(self.root, "gone")
+
+		self.git(self.clone, "worktree", "add", "-q", broken)
+
+		for command in ("lfrWorktreeIdeaClean --timer", "lfrWorktreeIdeaClean"):
+			with self.subTest(command=command):
+				shutil.rmtree(os.path.join(broken, ".idea"), ignore_errors=True)
+				write(
+					self.recent_file,
+					"<application>\n  <map>\n    <entry key=\"%s\">\n      <value />\n"
+					"    </entry>\n  </map>\n</application>" % gone)
+				write(os.path.join(os.path.dirname(self.queue), "idea-gone"), gone + "\n")
+
+				# The clone "broken" has no project to copy, so the first init fails.
+				write(
+					self.queue,
+					"%s\t%s\t\t\n%s\t%s\t\t\n" % (
+						self.target, broken, broken, self.clone))
+
+				result = self.run_idea(self.CLOSED, command)
+
+				self.assertEqual(1, result.returncode)
+				self.assertIn(
+					"%s did not get its IntelliJ project" % self.target, result.stderr)
+				self.assertNotIn(
+					"%s did not get its IntelliJ project" % broken, result.stderr)
+				self.assertIn(broken, read(self.recent_file))
+				self.assertNotIn(gone, read(self.recent_file))
+				self.assertFalse(os.path.exists(self.queue))
+				self.assertFalse(os.path.exists(self.queue + ".run"))
+
+	def test_a_project_made_by_hand_meanwhile_is_not_a_failure(self):
+		self.init(self.RUNNING)
+		write(os.path.join(self.target, ".idea", "modules.xml"), "own")
+
+		self.timer(self.CLOSED)
+
+		self.assertEqual((True, True), self.has_project())
+		self.assertEqual("own", read(os.path.join(self.target, ".idea", "modules.xml")))
+
 	def test_clears_nothing_while_another_command_holds_the_queue(self):
 		self.listed_worktree()
 		self.rename(self.RUNNING, "LPD-1", "LPD-2")
@@ -1403,6 +1445,9 @@ class IdeaCleanTest(LfrWorktreeTestCase):
 			"source \"%s/lfrTools.sh\" && lfrWorktreeIdeaClean --timer" % self.root,
 			read(os.path.join(unit_dir, "lfr-idea-clean.service")))
 		self.assertIn(
+			"ExecCondition=/usr/bin/test -f \"%s/lfrTools.sh\"" % self.root,
+			read(os.path.join(unit_dir, "lfr-idea-clean.service")))
+		self.assertIn(
 			"OnUnitActiveSec=10min", read(os.path.join(unit_dir, "lfr-idea-clean.timer")))
 		self.assertIn("systemctl --user enable --now lfr-idea-clean.timer", self.log())
 
@@ -1411,6 +1456,26 @@ class IdeaCleanTest(LfrWorktreeTestCase):
 		self.assertEqual(0, result.returncode, result.stderr)
 		self.assertEqual([], os.listdir(unit_dir))
 		self.assertIn("systemctl --user disable --now lfr-idea-clean.timer", self.log())
+
+	def test_the_service_notifies_only_about_a_failure(self):
+		self.clean("--install")
+
+		unit = read(os.path.join(
+			self.root, "xdg-config", "systemd", "user", "lfr-idea-clean.service"))
+		command = re.search(r"^ExecStopPost=/bin/sh -c '(.+)'$", unit, re.M).group(1)
+
+		for result, count in (("success", 0), ("exec-condition", 0), ("exit-code", 1)):
+			with self.subTest(result=result):
+				write(self.fake_log)
+
+				# systemd reads $$ as one $.
+				subprocess.run(
+					["/bin/sh", "-c", 'notify_send() { echo "$*" >>"$FAKE_LOG"; }\n' + command.replace("$$", "$").replace("notify-send", "notify_send")],
+					check=True, env={**self.env(), "SERVICE_RESULT": result})
+
+				self.assertEqual(count, len(self.log()))
+
+		self.assertIn("journalctl --user -u lfr-idea-clean.service", self.log()[0])
 
 	def test_install_refuses_without_lfrtools_loaded(self):
 		result = self.bash(

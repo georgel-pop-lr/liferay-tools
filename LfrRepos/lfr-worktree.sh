@@ -2055,7 +2055,9 @@ _lfrWorktreeIdeaCleanHelp() {
 		                            projects that the run before also found gone.
 		                            It also runs each lfrWorktreeIdeaInit that a
 		                            running IntelliJ stopped, if the worktree
-		                            still exists
+		                            still exists. If a run fails, you get a
+		                            desktop notification. The log is in
+		                            journalctl --user -u lfr-idea-clean.service
 
 		lfrWorktreeRemove already does this for the worktree it removes, so this is
 		for leftovers: a worktree or another project removed by hand, or a worktree
@@ -2101,13 +2103,18 @@ _lfrWorktreeIdeaCleanInstall() {
 
 	mkdir -p "${unit_dir}" || return 1
 
+	# lfrTools can be on a drive that is not mounted yet. That skips the run, and it is not
+	# a failure. ExecStopPost and not a line in --timer, so that a run that cannot load
+	# lfrTools also notifies. systemd reads $$ as one $.
 	cat >"${unit_dir}/${unit}.service" <<-EOF
 		[Unit]
 		Description=Make a closed IntelliJ forget the projects that are gone
 
 		[Service]
 		Type=oneshot
+		ExecCondition=/usr/bin/test -f "${_lfrToolsEntry}"
 		ExecStart=/bin/bash -c 'source "${_lfrToolsEntry}" && lfrWorktreeIdeaClean --timer'
+		ExecStopPost=/bin/sh -c 'case "\$\$SERVICE_RESULT" in success | exec-condition) ;; *) notify-send --urgency=critical "${unit}.timer failed" "See: journalctl --user -u ${unit}.service --since today" ;; esac'
 	EOF
 
 	cat >"${unit_dir}/${unit}.timer" <<-EOF
@@ -2236,9 +2243,13 @@ _lfrWorktreeIdeaInitMoved() {
 #
 # The queue moves aside first, so a line that another command adds during the run stays
 # for the next one. An init that IntelliJ stops again puts its own line back.
+#
+# Returns 1 when the queue cannot be read, and 2 when it was read but an init failed. A
+# failed init does not come back: the next run would fail in the same way.
 _lfrWorktreeIdeaInitPending() {
 	local queue="${XDG_STATE_HOME:-${HOME}/.local/state}/lfrTools/idea-init"
 	local dir line old_dir recent rest src
+	local rc=0
 
 	# The lines of a run that was cut short, by a shutdown for example.
 	if [ -f "${queue}.run" ]; then
@@ -2280,18 +2291,28 @@ _lfrWorktreeIdeaInitPending() {
 			_lfrWorktreeIdeaMoveTaskState "${old_dir}" "${dir}" lfrWorktreeRename
 		fi
 
-		if [ "${recent}" = --recent ]; then
-			lfrWorktreeIdeaInit "${dir}" "${src}" --recent </dev/null
-		else
-			lfrWorktreeIdeaInit "${dir}" "${src}" </dev/null
+		# You made the project by hand in the meantime, so only the entries can be missing.
+		if [ -z "${recent}" ] && [ -f "${dir}/.idea/modules.xml" ]; then
+			echo "lfrWorktreeIdeaInit: ${dir} already has an IntelliJ project; only adding it to the recent projects" >&2
+
+			recent=--recent
+		fi
+
+		if ! lfrWorktreeIdeaInit "${dir}" "${src}" ${recent:+"${recent}"} </dev/null; then
+			echo "lfrWorktreeIdeaInit: ${dir} did not get its IntelliJ project; fix the error above, then run lfrWorktreeIdeaInit ${dir}" >&2
+
+			rc=2
 		fi
 	done 3< <(awk '!seen[$0]++' "${queue}.run")
 
 	rm -f "${queue}.run"
+
+	return "${rc}"
 }
 
 lfrWorktreeIdeaClean() {
 	local -a orphans=()
+	local rc=0
 
 	case "${1-}" in
 	-h | --help)
@@ -2317,13 +2338,15 @@ lfrWorktreeIdeaClean() {
 		fi
 
 		# If this fails, a rename can still wait for the state that the loop below deletes.
-		_lfrWorktreeIdeaQueueLocked _lfrWorktreeIdeaInitPending || return 1
+		_lfrWorktreeIdeaQueueLocked _lfrWorktreeIdeaInitPending || rc="$?"
+		[ "${rc}" != 1 ] || return 1
 		;;
 	"")
 		_lfrWorktreeIdeaCloseOrRefuse lfrWorktreeIdeaClean || return 1
 
 		# A rename that waits must move the state of its old folder before this deletes it.
-		_lfrWorktreeIdeaQueueLocked _lfrWorktreeIdeaInitPending || return 1
+		_lfrWorktreeIdeaQueueLocked _lfrWorktreeIdeaInitPending || rc="$?"
+		[ "${rc}" != 1 ] || return 1
 
 		mapfile -t orphans < <(_lfrWorktreeIdeaOrphans)
 		;;
@@ -2337,7 +2360,9 @@ lfrWorktreeIdeaClean() {
 	if [ "${#orphans[@]}" -eq 0 ]; then
 		[ "${1-}" = --timer ] || echo "lfrWorktreeIdeaClean: IntelliJ lists no project that is gone" >&2
 
-		return 0
+		[ "${rc}" = 0 ]
+
+		return
 	fi
 
 	local orphan
@@ -2345,11 +2370,13 @@ lfrWorktreeIdeaClean() {
 		if _lfrWorktreeIdeaRunning; then
 			echo "lfrWorktreeIdeaClean: IntelliJ started, so the other projects stay for the next run" >&2
 
-			return 0
+			break
 		fi
 
 		_lfrWorktreeRemoveIdeaProject "${orphan}" lfrWorktreeIdeaClean
 	done
+
+	[ "${rc}" = 0 ]
 }
 
 # The Gradle daemons that an IntelliJ started with its own JetBrains Runtime. Echoes
