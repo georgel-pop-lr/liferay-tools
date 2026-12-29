@@ -1254,6 +1254,98 @@ class IdeaLockTest(LfrWorktreeTestCase):
 		self.assertFalse(os.path.exists(self.jetbrains))
 
 
+class IdeaReplaceTest(LfrWorktreeTestCase):
+	"""An IntelliJ that starts during a write reads the full old file or the full new file."""
+
+	ENTRY = "        <entry key=\"%s\" value=\"true\" />\n"
+
+	WRITES = {
+		"other.xml": "_lfrWorktreeRemoveIdeaRecentFile \"%s\" /gone",
+		"recentProjects.xml": "_lfrWorktreeIdeaRecentProject /new test",
+		"trusted-paths.xml": "_lfrWorktreeIdeaTrustProject /gone /new test",
+		"trusted-paths.xml ": "_lfrWorktreeRemoveIdeaEntry \"%s\" /gone",
+	}
+
+	def setUp(self):
+		super().setUp()
+
+		self.options = os.path.join(
+			self.root, "xdg-config", "JetBrains", "IntelliJIdea2025.1", "options")
+
+	def option_file(self, name):
+		path = os.path.join(self.options, name.strip())
+
+		if name == "other.xml":
+			text = (
+				"<application>\n&quot;file.chooser.recent.files&quot;: [\n"
+				"&quot;/gone&quot;,\n&quot;/keep&quot;\n]\n</application>")
+		else:
+			text = "<application>\n  <map>\n%s%s  </map>\n</application>" % (
+				self.ENTRY % "/gone", self.ENTRY % "/keep")
+
+		write(path, text)
+		os.chmod(path, 0o640)
+
+		return path, text
+
+	def run_write(self, name, path, prefix=""):
+		command = self.WRITES[name]
+
+		return self.bash(
+			"_lfrWorktreeIdeaRunning() { return 1; }\n" + prefix +
+			(command % path if "%s" in command else command))
+
+	def test_a_reader_of_the_old_file_keeps_the_full_text(self):
+		for name in self.WRITES:
+			with self.subTest(name=name):
+				path, text = self.option_file(name)
+
+				with open(path, encoding="utf-8") as reader:
+					result = self.run_write(name, path)
+
+					self.assertEqual(0, result.returncode, result.stderr)
+					self.assertNotEqual(text, read(path))
+					self.assertEqual(text, reader.read())
+
+				xml.dom.minidom.parse(path)
+
+				self.assertIn("/keep", read(path))
+				self.assertEqual(0o640, os.stat(path).st_mode & 0o777)
+				self.assertEqual([name.strip()], os.listdir(self.options))
+
+				os.remove(path)
+
+	def test_keeps_a_file_that_is_a_link(self):
+		for name in self.WRITES:
+			with self.subTest(name=name):
+				path, text = self.option_file(name)
+				target = os.path.join(self.root, "target.xml")
+
+				os.rename(path, target)
+				os.symlink(target, path)
+
+				self.run_write(name, path)
+
+				self.assertTrue(os.path.islink(path))
+				self.assertNotEqual(text, read(target))
+
+				os.remove(path)
+				os.remove(target)
+
+	def test_a_failed_write_leaves_the_old_file_and_no_copy(self):
+		for name in self.WRITES:
+			with self.subTest(name=name):
+				path, text = self.option_file(name)
+
+				result = self.run_write(name, path, "mv() { return 1; }\n")
+
+				self.assertEqual(1, result.returncode)
+				self.assertEqual(text, read(path))
+				self.assertEqual([name.strip()], os.listdir(self.options))
+
+				os.remove(path)
+
+
 class IdeaCleanTest(LfrWorktreeTestCase):
 	"""lfrWorktreeIdeaClean forgets each project that is gone, and no other one."""
 

@@ -1585,6 +1585,36 @@ _lfrWorktreeIdeaLocked() {
 	) 9>"${config_root}/.lfr-idea.lock"
 }
 
+# Put the text of the file $1 in the IntelliJ options file $2, and delete $1. Returns 1,
+# and leaves $2 as it was, if a step fails.
+#
+# The swap is one step. A write into the live file empties it first, so an IntelliJ that
+# starts at that moment reads an empty list of recent projects, and saves that list when
+# it closes. The copy is next to the live file, because mv is one step only inside one file
+# system. Its name does not end in .xml, so IntelliJ does not read a copy that stayed.
+_lfrWorktreeIdeaReplace() {
+	local tmp="${1}" file
+	local copy
+
+	# A swap would replace a link with a file, so swap the target of the link.
+	file="$(readlink -f "${2}")" &&
+		copy="$(mktemp "${file}.lfrTools.XXXXXX")" || {
+		rm -f "${tmp}"
+
+		return 1
+	}
+
+	if cat "${tmp}" >"${copy}" && chmod --reference="${file}" "${copy}" && mv -f "${copy}" "${file}"; then
+		rm -f "${tmp}"
+
+		return 0
+	fi
+
+	rm -f "${copy}" "${tmp}"
+
+	return 1
+}
+
 # Drop the map entry keyed by $2 from the IntelliJ options file $1, in both the shapes
 # IntelliJ writes: a one-line self-closing entry (trusted-paths.xml) and a block ending
 # at a </entry> indented like its opening tag (recentProjects.xml). Echoes the entry's
@@ -1592,8 +1622,7 @@ _lfrWorktreeIdeaLocked() {
 # too. Returns 1 when the file has no such entry, so callers can skip in that case.
 #
 # The key is compared as a string instead of a pattern, since a project path holds regex
-# metacharacters (liferay-portal-7.4.x), and the result is written back through the
-# existing file to keep its mode and owner.
+# metacharacters (liferay-portal-7.4.x).
 _lfrWorktreeRemoveIdeaEntry() {
 	local file="${1}" key="${2}"
 	local id tmp
@@ -1672,13 +1701,7 @@ _lfrWorktreeRemoveIdeaEntry() {
 		truncate -s -1 "${tmp}"
 	fi
 
-	cat "${tmp}" >"${file}" || {
-		rm -f "${tmp}"
-
-		return 1
-	}
-
-	rm -f "${tmp}"
+	_lfrWorktreeIdeaReplace "${tmp}" "${file}" || return 1
 
 	printf '%s\n' "${id}"
 }
@@ -1767,13 +1790,7 @@ _lfrWorktreeRemoveIdeaRecentFile() {
 		truncate -s -1 "${tmp}"
 	fi
 
-	cat "${tmp}" >"${file}" || {
-		rm -f "${tmp}"
-
-		return 1
-	}
-
-	rm -f "${tmp}"
+	_lfrWorktreeIdeaReplace "${tmp}" "${file}" || return 1
 }
 
 # Echo the name that the task-management plugin gives the state files of the project $1:
@@ -3848,15 +3865,7 @@ _lfrWorktreeIdeaTrustProject() {
 			return 1
 		fi
 
-		# Written back through the existing file to keep its mode and owner, the way the
-		# entry removal above does.
-		cat "${tmp}" >"${trusted}" || {
-			rm -f "${tmp}"
-
-			return 1
-		}
-
-		rm -f "${tmp}"
+		_lfrWorktreeIdeaReplace "${tmp}" "${trusted}" || return 1
 
 		echo "${caller}: ${config_dir##*/} carried the trust answer ${value} over to ${new_dir}" >&2
 	done
@@ -4042,15 +4051,7 @@ _lfrWorktreeIdeaRecentProject() {
 			return 1
 		fi
 
-		# Written back through the existing file to keep its mode and owner, the way the
-		# entry removal above does.
-		cat "${tmp}" >"${recent}" || {
-			rm -f "${tmp}"
-
-			return 1
-		}
-
-		rm -f "${tmp}"
+		_lfrWorktreeIdeaReplace "${tmp}" "${recent}" || return 1
 
 		echo "${caller}: ${config_dir##*/} now lists the project ${dir}" >&2
 	done
