@@ -52,8 +52,8 @@ lfrTools() {
 		                        database and IntelliJ's project, all in place
 		  lfrWorktreeRemove     remove a worktree, its branch, its bundle, and
 		                        IntelliJ's project state (--keep-bundle keeps it)
-		  lfrWorktreeIdeaClean  make IntelliJ forget worktree projects that are
-		                        gone (lfrWorktreeIdeaCleanDry previews it)
+		  lfrWorktreeIdeaClean  make IntelliJ forget projects that are gone
+		                        (lfrWorktreeIdeaCleanDry previews it)
 		  lfrWorktreeIdeaGradleStop  stop the Gradle daemons of a closed IntelliJ
 		                        (--install runs it each 10 minutes)
 		  lfrWorktreeIdeaInit   give a worktree the IntelliJ project (and the debug

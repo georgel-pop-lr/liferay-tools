@@ -877,6 +877,103 @@ class IdeaLockTest(LfrWorktreeTestCase):
 		self.assertFalse(os.path.exists(self.jetbrains))
 
 
+class IdeaCleanTest(LfrWorktreeTestCase):
+	"""lfrWorktreeIdeaClean forgets each project that is gone, and no other one."""
+
+	def setUp(self):
+		super().setUp()
+
+		self.options = os.path.join(
+			self.root, "xdg-config", "JetBrains", "IntelliJIdea2025.1", "options")
+		self.workspaces = os.path.join(self.root, "workspaces")
+
+		os.makedirs(os.path.join(self.workspaces, "kept"))
+		os.makedirs(os.path.join(self.root, "worktrees"), exist_ok=True)
+
+	def list_projects(self, *paths):
+		write(
+			os.path.join(self.options, "recentProjects.xml"),
+			"<application>\n  <map>\n%s  </map>\n</application>" % "".join(
+				"    <entry key=\"%s\">\n      <value />\n    </entry>\n" % path
+				for path in paths))
+
+	def dry(self, prefix=""):
+		result = self.bash(prefix + "lfrWorktreeIdeaCleanDry")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		return result.stdout.splitlines()
+
+	def test_lists_a_deleted_project_that_is_not_a_worktree(self):
+		gone = os.path.join(self.workspaces, "gone")
+
+		self.list_projects(gone, os.path.join(self.workspaces, "kept"))
+
+		self.assertEqual([gone], self.dry())
+
+	def test_lists_a_deleted_project_when_no_worktree_root_exists(self):
+		gone = os.path.join(self.workspaces, "gone")
+		missing = os.path.join(self.root, "missing")
+
+		self.list_projects(
+			gone, os.path.join(missing, "liferay-portal-LPD-1", "portal"))
+
+		self.assertEqual(
+			[gone],
+			self.dry("LFR_WORKTREE_ROOT=\"%s\"\nLFR_REPO_ROOTS=()\n" % missing))
+
+	def test_lists_a_deleted_project_in_the_home_folder(self):
+		result = self.bash(
+			"mkdir -p \"${HOME}/workspaces/kept\"\nprintf '%s' \"${HOME}\"")
+
+		self.list_projects("$USER_HOME$/workspaces/gone")
+
+		self.assertEqual([result.stdout + "/workspaces/gone"], self.dry())
+
+	def test_leaves_a_project_on_a_drive_that_is_not_mounted(self):
+		mount_point = os.path.join(self.root, "drive")
+
+		os.makedirs(mount_point)
+
+		self.list_projects(
+			os.path.join(mount_point, "gone"),
+			os.path.join(mount_point, "workspaces", "gone"))
+
+		self.assertEqual([], self.dry())
+
+	def test_lists_a_worktree_only_when_its_home_folder_is_gone(self):
+		gone = os.path.join(self.root, "worktrees", "liferay-portal-LPD-1", "portal")
+		home = os.path.join(self.root, "worktrees", "liferay-portal-LPD-2")
+
+		os.makedirs(os.path.join(home, "bundles"))
+
+		self.list_projects(gone, os.path.join(home, "portal"))
+
+		self.assertEqual([gone], self.dry())
+
+	def test_clears_a_deleted_project_that_is_not_a_worktree(self):
+		gone = os.path.join(self.workspaces, "gone")
+		kept = os.path.join(self.workspaces, "kept")
+		index = os.path.join(
+			self.root, "xdg-cache", "JetBrains", "IntelliJIdea2025.1", "index")
+
+		for path in (gone, kept):
+			os.makedirs(os.path.join(index, "project." + idea_hash(path)))
+
+		self.list_projects(gone, kept)
+
+		result = self.bash(
+			"_lfrWorktreeIdeaRunning() { return 1; }\nlfrWorktreeIdeaClean")
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		recent = read(os.path.join(self.options, "recentProjects.xml"))
+
+		self.assertNotIn(gone, recent)
+		self.assertIn(kept, recent)
+		self.assertEqual(["project." + idea_hash(kept)], os.listdir(index))
+
+
 class DatabasePointersTest(LfrWorktreeTestCase):
 
 	def test_finds_each_config_that_names_the_database(self):

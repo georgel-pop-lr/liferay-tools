@@ -514,7 +514,7 @@ daemon never match.
 The timer is the fix: a wrapper of the IntelliJ launcher does not work, because
 the launcher gives the request to a running IDE and exits at once.
 
-### `lfrWorktreeIdeaClean`: forget worktree projects that are gone
+### `lfrWorktreeIdeaClean`: forget projects that are gone
 
 A worktree's `.idea` and `*.iml` go with the directory, but IntelliJ keeps the
 rest of a project's state elsewhere, so removing a worktree used to leave it
@@ -578,7 +578,7 @@ removal quietly had its work undone on the next IDE exit.
 
 | Invocation | Behavior |
 |---|---|
-| `lfrWorktreeIdeaCleanDry` | List every worktree project IntelliJ still offers whose directory is gone. Deletes nothing. |
+| `lfrWorktreeIdeaCleanDry` | List every project IntelliJ still offers whose directory is gone. Deletes nothing. |
 | `lfrWorktreeIdeaClean` | Clear the state of those projects. Offers to close IntelliJ first when it is running. |
 
 ```bash
@@ -586,13 +586,15 @@ lfrWorktreeIdeaCleanDry                # preview the leftovers
 lfrWorktreeIdeaClean                   # clear them
 ```
 
-A missing directory alone is not enough to call a project a leftover, so three
-things have to hold. It sits directly in `LFR_WORKTREE_ROOT`, where `lfrWorktree`
-puts every worktree, so a deleted clone kept elsewhere is none of this command's
-business. Its name is one `lfrWorktree` makes (`liferay-portal-<branch>`), never a
-clone itself. And that root is mounted: with the Data drive unmounted every
-project on it is missing, and forgetting all of them over an unmounted drive is
-the one failure this command must not have.
+A missing directory alone is not enough to call a project a leftover: with the Data
+drive unmounted every project on it is missing, and forgetting all of them over an
+unmounted drive is the one failure this command must not have.
+
+- A `portal/` checkout is a leftover if its whole `liferay-portal-<branch>` folder is
+  gone, and that folder was directly in `LFR_WORKTREE_ROOT` or in one of
+  `LFR_REPO_ROOTS`, and that root exists.
+- Any other project (a workspace, an example) is a leftover if its parent folder
+  exists and is not empty. An empty parent can be the mount point of a drive.
 
 ### `lfrWorktreeIdeaInit`: give a worktree the IntelliJ project a clone has
 

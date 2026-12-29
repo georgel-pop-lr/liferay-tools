@@ -1942,12 +1942,16 @@ _lfrWorktreeIdeaWaitClosed() {
 	done
 }
 
-# List the worktree projects IntelliJ still offers whose directory is gone: the leftovers
-# of a worktree removed by hand, by an older lfrWorktreeRemove, or while an IDE was open.
-# Echoes one path per line.
+# List the projects IntelliJ still offers whose directory is gone: the leftovers of a
+# worktree removed by hand, by an older lfrWorktreeRemove, or while an IDE was open, and
+# of any other project (a workspace, an example) deleted with a plain rm. Echoes one path
+# per line.
 #
-# A missing directory alone is not enough to call a project a leftover, so three things
-# have to hold. It is the portal/ checkout of a folder that lfrWorktree makes
+# A missing directory alone is not enough to call a project a leftover. For a project that
+# is not a portal/ checkout, its parent folder must exist and hold something. A drive that
+# is not mounted leaves no parent, or an empty mount point.
+#
+# For a portal/ checkout, three things have to hold. It is in a folder that lfrWorktree makes
 # (liferay-portal-<branch>), directly in LFR_WORKTREE_ROOT or in one of LFR_REPO_ROOTS
 # (the source clones). That whole folder is gone. And its root is there, since with the Data drive unmounted every
 # project on it is missing, and forgetting all of them over an unmounted drive is the
@@ -1965,8 +1969,6 @@ _lfrWorktreeIdeaOrphans() {
 		[ -d "${root}" ] && roots+=("${root%/}")
 	done
 
-	[ "${#roots[@]}" -gt 0 ] || return 0
-
 	local config_dir key
 	for config_dir in "${config_root}"/*/options; do
 		[ -d "${config_dir}" ] || continue
@@ -1974,8 +1976,13 @@ _lfrWorktreeIdeaOrphans() {
 		while IFS= read -r key; do
 			key="${key/\$USER_HOME\$/${HOME}}"
 
-			# A worktree counts as gone only when its whole home folder is gone.
+			# An empty parent can be the mount point of a drive that is not mounted.
 			local match=""
+			if [ "${key##*/}" != portal ] && [ -n "$(ls -A "${key%/*}/" 2>/dev/null)" ]; then
+				match=1
+			fi
+
+			# A worktree counts as gone only when its whole home folder is gone.
 			for root in "${roots[@]}"; do
 				if [ "${key##*/}" = portal ] && [ "${key%/*/*}" = "${root}" ]; then
 					case "${key%/*}" in
@@ -1999,20 +2006,23 @@ _lfrWorktreeIdeaOrphans() {
 
 _lfrWorktreeIdeaCleanHelp() {
 	cat <<-'EOF'
-		lfrWorktreeIdeaClean - make IntelliJ forget worktree projects that are gone.
+		lfrWorktreeIdeaClean - make IntelliJ forget projects that are gone.
 
 		Usage:
 		  lfrWorktreeIdeaClean      for every liferay-portal-<branch> project, or
 		                            its portal/ checkout, in LFR_WORKTREE_ROOT or
 		                            one of LFR_REPO_ROOTS whose directory no
-		                            longer exists, remove it from the Welcome
-		                            screen and the trusted paths, and delete its
-		                            index cache
+		                            longer exists, and for every other project
+		                            (a workspace, an example) that no longer
+		                            exists in a folder that does, remove it from
+		                            the Welcome screen and the trusted paths, and
+		                            delete its index cache
 		  lfrWorktreeIdeaCleanDry   list those projects (removes nothing)
 
 		lfrWorktreeRemove already does this for the worktree it removes, so this is
-		for leftovers: a worktree removed by hand, or one removed while IntelliJ was
-		running (it rewrites its options on exit, so nothing is touched then).
+		for leftovers: a worktree or another project removed by hand, or a worktree
+		removed while IntelliJ was running (it rewrites its options on exit, so
+		nothing is touched then).
 
 		When IntelliJ is running it offers to close it and waits for it to go,
 		since that is the only order that works. Decline and nothing is touched.
@@ -2026,7 +2036,7 @@ lfrWorktreeIdeaCleanDry() {
 	mapfile -t orphans < <(_lfrWorktreeIdeaOrphans)
 
 	if [ "${#orphans[@]}" -eq 0 ]; then
-		echo "lfrWorktreeIdeaCleanDry: IntelliJ lists no worktree project that is gone" >&2
+		echo "lfrWorktreeIdeaCleanDry: IntelliJ lists no project that is gone" >&2
 
 		return 0
 	fi
@@ -2046,7 +2056,7 @@ lfrWorktreeIdeaClean() {
 	mapfile -t orphans < <(_lfrWorktreeIdeaOrphans)
 
 	if [ "${#orphans[@]}" -eq 0 ]; then
-		echo "lfrWorktreeIdeaClean: IntelliJ lists no worktree project that is gone" >&2
+		echo "lfrWorktreeIdeaClean: IntelliJ lists no project that is gone" >&2
 
 		return 0
 	fi
