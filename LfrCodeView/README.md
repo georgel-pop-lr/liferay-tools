@@ -10,7 +10,7 @@ Loaded as the `lfrCodeView` shell function (short alias `lfrcv`) via the root
 
 | Command | Effect |
 | --- | --- |
-| `lfrCodeView` | Everything about the current branch: your uncommitted changes, the branch against its base, and one line per commit it adds. |
+| `lfrCodeView` | Everything about the current branch: your uncommitted changes, the branch against its base, and one line per commit it adds. On master or a release branch: the whole history, 50 commits at a time. |
 | `lfrCodeView -a [ticket]` | That ticket's commits on **every** ref instead: the copy on master, the backports on release branches. The ticket defaults to the one in the branch name (`LPD-12345-fix` -> `LPD-12345`). `--all` is the long form; `-h`/`--help` prints usage. |
 | `lfrCodeView [-f] [-u] [path[:line[:end]]]` | A file of the whole worktree instead. See [View a file](#view-a-file). |
 
@@ -47,7 +47,8 @@ entry, `fzf` auto-selects it and its diff opens without showing the list:
 | `files search a file` | The file search of the worktree, as `lfrcv -f`. `←` or `Esc` in it comes back to the list. The cursor starts on the row after it. |
 | `local uncommitted` | `git diff HEAD`, then each untracked file as a diff against nothing (`git diff HEAD` cannot see those) |
 | `branch vs <base>` | `git diff <base>...HEAD`: everything the branch adds |
-| `<n> <sha> <date> <subject>` | `git show <sha>` for one commit, 50 listed at most |
+| `<n> <sha> <date> <subject>` | `git show <sha>` for one commit |
+| `more <n> more commits` | Loads 50 more commits. See [More commits](#more-commits). |
 
 Rows that do not apply are left out, so on a clean worktree you get just the
 commits. Each commit starts with its number, from 1 on top (the newest). The
@@ -64,6 +65,23 @@ rows of the pane every 0.25 s. It finds the first row that is a whole line of
 the diff, and sets the pane option `@lfr_code_view_file` to the file of that
 line. The title of the pane in `~/.tmux.conf` shows that option. The rows of
 the commit message and the stat show the first file.
+
+### More commits
+
+The list starts with 50 commits. If there are more, the last row is a `more`
+row. `→` or `enter` on it loads 50 more, with the cursor on the first new
+commit. The row stays until the last commit is loaded.
+
+- On a branch, the commits are the ones on top of the base. The row tells how
+  many are left.
+- On master, or on another branch that is its own base (`release-2026.q1`), the
+  commits are the whole history. The row shows `older commits` with no number,
+  because a count of the million commits of liferay-portal takes 1 second.
+- With `-a`, the row has no number either, and each load reads all the refs again
+  (14 seconds in liferay-portal).
+- The search input searches only the commits that are loaded. The `more` row stays
+  under the matches, so you can load older commits with the same text. If none
+  of the new commits matches, the cursor stays on the `more` row.
 
 ### The search input
 
@@ -94,7 +112,8 @@ view> Playwright
   A new text shows 5 files again.
 - Each key puts the cursor on the first row. `↑` on the first row goes to the
   last row, and `↓` on the last row goes to the first (`fzf --cycle`).
-- If no row matches, `→` and `enter` do nothing, and the list stays open.
+- If no row matches, `→` and `enter` do nothing, and the list stays open. If only
+  the `more` row of the commits is left, they load 50 more commits.
 - In the lists a click selects a row and the wheel moves the cursor (the mouse
   of `fzf`), and a double-click opens the row. In tmux a drag selects text and
   copies it, as in a view. While a list runs, lfrCodeView sets the pane option

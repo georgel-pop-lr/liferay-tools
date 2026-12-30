@@ -19,6 +19,8 @@ The tests prove that:
   there is no file.
 - The search input lists the 5 best files from 3 characters, then a more row
   that shows 5 more, on top of the entries, with the name first, and filters the entries by the query.
+- The list shows 50 commits, and a more row loads 50 more until the last commit:
+  the history on master, and the commits on top of the base on a branch.
 - _lfrCodeViewEntryFiles lists the files of a commit, a range, and the local
   changes that still exist.
 - An argument of lfrCodeView is a file, and a path that exists opens at once at
@@ -1079,7 +1081,7 @@ class CommitsTest(LfrCodeViewTestCase):
 
 		labels = [
 			strip(line.split("\t", 1)[1])
-			for line in self.bash("_lfrCodeViewCommits").stdout.splitlines()]
+			for line in self.bash("_lfrCodeViewCommits 50 ''").stdout.splitlines()]
 
 		self.assertEqual(
 			[" 1  Add c", " 2  Add b", " 3  Add a"],
@@ -1088,7 +1090,144 @@ class CommitsTest(LfrCodeViewTestCase):
 	def test_no_commit_writes_nothing(self):
 		self.commit({"a.txt": "a"}, "Add a")
 
-		self.assertEqual("", self.bash("_lfrCodeViewCommits HEAD..HEAD").stdout)
+		self.assertEqual("", self.bash("_lfrCodeViewCommits 50 '' HEAD..HEAD").stdout)
+
+
+class MoreCommitsTest(LfrCodeViewTestCase):
+
+	def setUp(self):
+		super().setUp()
+
+		self.commit({"base.txt": "x"}, "Base")
+
+	def add_commits(self, count, prefix="Change"):
+		for number in range(1, count + 1):
+			self.git(
+				"commit", "-q", "--allow-empty", "-m", "%s %d" % (prefix, number))
+
+	def run_picks(self, *picks, command="lfrCodeView"):
+		"""Run lfrCodeView with a fake picker, and return the start value and the
+		entries of each list."""
+
+		cases = "".join(
+			"	%d) printf '%%s\\n' '' '%s' ;;\n" % (number, pick)
+			for number, pick in enumerate(picks, 1))
+
+		result = self.bash(
+			'_lfrCodeViewMainPick() {\n'
+			'	echo x >>"${LFR_TEST_ROOT}/picks"\n'
+			'	local n="$(grep -c . "${LFR_TEST_ROOT}/picks")"\n'
+			'	printf "%s\n" "$4" "$1" >"${LFR_TEST_ROOT}/pick.${n}"\n'
+			'	case "${n}" in\n' + cases + '	*) return 1 ;;\n	esac\n}\n' + command)
+
+		self.assertEqual(0, result.returncode, result.stderr)
+
+		lists = []
+
+		for number in range(1, len(picks) + 2):
+			start, *entries = read(
+				os.path.join(self.root, "pick.%d" % number)).splitlines()
+
+			lists.append((start, [strip(line) for line in entries]))
+
+		return lists
+
+	def commits(self, entries):
+		return [line for line in entries if line.startswith("commit:")]
+
+	def test_master_loads_its_history_until_the_end(self):
+		self.add_commits(119)
+
+		first, second, third = self.run_picks("more-commits:50", "more-commits:100")
+
+		self.assertEqual(
+			[50, 100, 120],
+			[len(self.commits(entries)) for _, entries in (first, second, third)])
+		self.assertEqual(
+			"more-commits:50\tmore    older commits   →|enter  50 more ", first[1][-1])
+		self.assertTrue(second[1][-1].startswith("more-commits:100\t"))
+		self.assertTrue(third[1][-1].endswith("  Base"), third[1][-1])
+		self.assertIn("\t120  ", third[1][-1])
+		self.assertIn("\t  1  ", self.commits(third[1])[0])
+		self.assertEqual("more-commits:50", second[0])
+		self.assertTrue(first[1][0].startswith("files\t"))
+		self.assertFalse([line for line in first[1] if line.startswith("range\t")])
+
+	def test_master_with_commits_on_top_of_upstream_keeps_the_branch_row(self):
+		self.git("update-ref", "refs/remotes/upstream/master", "HEAD")
+		self.add_commits(2)
+
+		(_, entries), = self.run_picks()
+
+		self.assertEqual(3, len(self.commits(entries)))
+		self.assertIn("2 commit(s) on top of it", entries[1])
+
+	def test_a_branch_loads_only_the_commits_on_top_of_the_base(self):
+		self.git("checkout", "-q", "-b", "LPD-1-fix")
+		self.add_commits(60)
+		write(os.path.join(self.repo, "base.txt"), "changed")
+
+		first, second = self.run_picks("more-commits:50")
+
+		self.assertEqual(
+			["files", "local", "range"],
+			[line.split("\t")[0] for line in first[1][:3]])
+		self.assertIn("60 commit(s) on top of it", first[1][2])
+		self.assertIn(" 10 more commits ", first[1][-1])
+		self.assertEqual(first[1][:3], second[1][:3])
+		self.assertEqual(60, len(self.commits(second[1])))
+		self.assertTrue(second[1][-1].endswith("  Change 1"))
+
+	def test_exactly_50_commits_have_no_more_row(self):
+		self.git("checkout", "-q", "-b", "LPD-1-fix")
+		self.add_commits(50)
+
+		(_, entries), = self.run_picks()
+
+		self.assertEqual(50, len(self.commits(entries)))
+		self.assertTrue(entries[-1].startswith("commit:"))
+
+	def test_a_branch_with_no_change_has_nothing_to_view(self):
+		self.git("checkout", "-q", "-b", "LPD-1-fix")
+
+		self.assertIn("nothing to view", self.bash("lfrCodeView").stdout)
+
+	def test_dash_a_loads_more(self):
+		self.add_commits(55, "LPD-7 Change")
+
+		first, second = self.run_picks("more-commits:50", command="lfrCodeView -a LPD-7")
+
+		self.assertIn("older commits", first[1][-1])
+		self.assertEqual(55, len(self.commits(second[1])))
+
+	def pick(self, query, start):
+		"""Return the list of fzf with 100 commits loaded, and the row of the cursor."""
+
+		self.bash(
+			'_lfrCodeViewMainPick "$(_lfrCodeViewCommits 100 "" HEAD)" "${PWD}" true '
+			'"${START}" "${QUERY}"',
+			{"QUERY": query, "START": start})
+
+		listed = strip(read(os.path.join(self.root, "fzf.input"))).splitlines()
+		args = read(os.path.join(self.root, "fzf.args"))
+		row = int(re.search(r"start:pos\((\d+)\)", args).group(1))
+
+		return listed, listed[row - 1]
+
+	def test_the_cursor_starts_on_the_first_new_commit(self):
+		self.add_commits(120)
+
+		_, line = self.pick("", "more-commits:50")
+
+		self.assertIn("\t 51  ", line)
+
+	def test_a_search_with_no_new_match_keeps_the_cursor_on_the_more_row(self):
+		self.add_commits(120)
+
+		listed, line = self.pick("Change 120", "more-commits:50")
+
+		self.assertEqual(2, len(listed))
+		self.assertTrue(line.startswith("more-commits:100\t"))
 
 
 class WatcherTest(LfrCodeViewTestCase):

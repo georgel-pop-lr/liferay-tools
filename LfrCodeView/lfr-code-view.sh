@@ -4,7 +4,9 @@
 #     lfrCodeView   pick a commit (or your local changes) from a picker and diff it
 #
 # The picker lists your local changes, the whole branch against its base, and one
-# line per commit the branch adds (up to 50), previewing each entry's diffstat.
+# line per commit the branch adds, previewing each entry's diffstat. On master, or
+# on another branch that is its own base, it lists the whole history. The list
+# starts with 50 commits, and a more row loads 50 more, until the last commit.
 # Picking one runs `git show` / `git diff` in your pager; from there the left arrow
 # (or b) comes back to the list, on the same entry, and q ends it. So one
 # lfrCodeView reads through a whole change, diff by diff.
@@ -61,7 +63,13 @@ _lfrCodeViewHelp() {
 		  files  search a file  the file search of the worktree (as -f)
 		  local  uncommitted   git diff HEAD, then each untracked file
 		  branch vs <base>     git diff <base>...HEAD, all the branch adds
-		  <sha> <date> <sub>   git show <sha>, one line per commit, 50 at most
+		  <sha> <date> <sub>   git show <sha>, one line per commit
+		  more                 load 50 more commits, until the last one
+
+		On master (or a release branch) the commits are the whole history of
+		the branch. On another branch they are the commits on top of the base.
+		The list starts with 50 commits. The search input searches only the
+		commits that are loaded, and the more row stays under the matches.
 
 		The search input of the picker searches the entries. From 3 characters,
 		the 5 best tracked files that match also come on top, and the entries stay
@@ -166,20 +174,34 @@ _lfrCodeViewLine() {
 }
 
 # Emit one "commit:<sha>\t<label>" picker line per commit, newest first, for the
-# git log arguments given. The label starts with the number of the row, from 1
-# on top, so the last row shows how many commits there are.
+# git log arguments given after $1 and $2. $1 is the number of commits to list.
+# If there are more, the last row is a "more" row with the value
+# more-commits:<$1>. $2 is the number of all the commits, for the label of that
+# row, or empty if a count is too slow (the history of liferay-portal has a
+# million commits). The label of a commit starts with the number of the row,
+# from 1 on top, so the last row shows how many commits there are.
 _lfrCodeViewCommits() {
-	local commits
+	local commits max="${1}" total="${2}"
+	shift 2
 
-	commits="$(git log --max-count=50 --date=format:'%Y-%m-%d' \
+	# One commit more than the list shows tells if a more row is necessary.
+	commits="$(git log --max-count="$((max + 1))" --date=format:'%Y-%m-%d' \
 		--format="commit:%H"$'\t'"${LFR_PICK_COLOR_PATH}%h${LFR_PICK_COLOR_OFF}  ${LFR_PICK_COLOR_STATE}%cd${LFR_PICK_COLOR_OFF}  ${LFR_PICK_COLOR_SUBJECT}%s${LFR_PICK_COLOR_OFF}" \
 		"$@")"
 	[ -n "${commits}" ] || return 0
 
-	printf '%s\n' "${commits}" | awk '
-		{
-			i = index($0, "\t")
-			printf "%s%2d  %s\n", substr($0, 1, i), NR, substr($0, i + 1)
+	printf '%s\n' "${commits}" | awk -v max="${max}" -v total="${total}" \
+		-v on="${LFR_PICK_COLOR_BRANCH}" -v off="${LFR_PICK_COLOR_OFF}" '
+		NR <= max { lines[NR] = $0 }
+		END {
+			shown = NR < max ? NR : max
+			width = length(shown "") < 2 ? 2 : length(shown "")
+			for (n = 1; n <= shown; n++) {
+				i = index(lines[n], "\t")
+				printf "%s%" width "d  %s\n", substr(lines[n], 1, i), n, substr(lines[n], i + 1)
+			}
+			if (NR > max)
+				printf "more-commits:%d\t%smore   %s %s  \033[1;30;43m →|enter \033[0;97;100m 50 more \033[0m\n", max, on, off, (total == "" ? "older commits" : (total - max) " more commits")
 		}'
 }
 
@@ -1303,9 +1325,11 @@ _lfrCodeViewFiles() {
 # contains q, and 2 if only the folder does. The second is the length of the
 # name, so Layout.java comes before LayoutClone.java. The third is the length
 # of the path. Else the input is the picker lines, and it searches their text.
+# The more row of the commits always stays, so a search can go on in older ones.
 _lfrCodeViewMatches() {
 	cat <<-'EOF'
 		BEGIN { ci = q == tolower(q); if (ci) q = tolower(q) }
+		!files && /^more-commits:/ { print; next }
 		!files {
 			text = $0
 			sub(/^[^\t]*\t/, "", text)
@@ -1337,9 +1361,10 @@ _lfrCodeViewMatches() {
 # only the entries show. The list reloads at each key, with no state: fzf stops
 # the reload of the previous key, so the last key wins. $1 is the entries, $2
 # the top of the worktree, $3 the preview, $4 the value to start on (more:N
-# starts on the first file after the first N), $5 the query to start with, $6
-# the number of files to show at first (5 if empty). A key in the search input
-# shows 5 again. Echoes the query on the first line and the value on the
+# starts on the first file after the first N, and more-commits:N on the first
+# commit after the first N, or on the more row if none matches), $5 the query
+# to start with, $6 the number of files to show at first (5 if empty). A key in
+# the search input shows 5 again. Echoes the query on the first line and the value on the
 # second. Calls fzf directly on temp files, as _lfrCodeViewFilePick does, for
 # the speed.
 _lfrCodeViewMainPick() {
@@ -1404,6 +1429,11 @@ _lfrCodeViewMainPick() {
 
 	if [ "${start#more:}" != "${start}" ]; then
 		line=$((${start#more:} + 1))
+	elif [ "${start#more-commits:}" != "${start}" ]; then
+		line="$(awk -F'\t' -v n="${start#more-commits:}" '
+			$1 ~ /^commit:/ && $2 + 0 > n { print NR; found = 1; exit }
+			$1 ~ /^more-commits:/ { more = NR }
+			END { if (!found && more) print more }' "${dir}/start")"
 	elif [ -n "${start}" ]; then
 		line="$(awk -F'\t' -v value="${start}" '$1 == value { print NR; exit }' "${dir}/start")"
 	fi
@@ -1448,7 +1478,10 @@ lfrCodeView() {
 		return 1
 	}
 
-	local base="" entries="" count top
+	# head is the rows over the commits. commitArgs, commitMax, and commitTotal are
+	# the arguments of _lfrCodeViewCommits, which the more row calls again.
+	local base="" commitMax=50 commits commitTotal="" count entries head="" top
+	local -a commitArgs
 	top="$(git rev-parse --show-toplevel)"
 
 	if [ "${allRefs}" = "1" ]; then
@@ -1460,10 +1493,11 @@ lfrCodeView() {
 		fi
 
 		_lfrCodeViewStep "read the commits of ${ticket} on each ref"
-		entries="$(_lfrCodeViewCommits --all --grep="${ticket}" --regexp-ignore-case)"
+		commitArgs=(--all --grep="${ticket}" --regexp-ignore-case)
+		commits="$(_lfrCodeViewCommits "${commitMax}" "" "${commitArgs[@]}")"
 		_lfrCodeViewStep
 
-		if [ -z "${entries}" ]; then
+		if [ -z "${commits}" ]; then
 			echo "lfrCodeView: no commit names ${ticket} on any ref (fetch first?)." >&2
 			return 1
 		fi
@@ -1476,26 +1510,33 @@ lfrCodeView() {
 		}
 
 		# Every commit the branch adds is the change under review, so no ticket and
-		# no grep: the range says it.
-		local commits
+		# no grep: the range says it. A branch that is its own base (master, or a
+		# release branch) adds nothing, so there the commits are its history.
+		local ahead
 		_lfrCodeViewStep "2/3 read the commits on top of ${base}"
-		commits="$(_lfrCodeViewCommits "${base}..HEAD")"
+		ahead="$(git rev-list --count "${base}..HEAD")"
+
+		if [ "${base}" = "${branch}" ] || [ "${base#*/}" = "${branch}" ]; then
+			commitArgs=(HEAD)
+		else
+			commitArgs=("${base}..HEAD")
+			commitTotal="${ahead}"
+		fi
+
+		commits="$(_lfrCodeViewCommits "${commitMax}" "${commitTotal}" "${commitArgs[@]}")"
 		_lfrCodeViewStep "3/3 read the local changes (git status)"
 		count="$(git status --porcelain | grep -c .)"
 		_lfrCodeViewStep
 
 		[ "${count}" -gt 0 ] &&
-			entries="$(_lfrCodeViewLine local "local" "uncommitted" "${count} file(s), untracked included")"
+			head="$(_lfrCodeViewLine local "local" "uncommitted" "${count} file(s), untracked included")"
 
-		if [ -n "${commits}" ]; then
-			entries="$(printf '%s\n%s\n%s' "${entries}" "$(_lfrCodeViewLine range "branch" "vs ${base}" \
-				"$(printf '%s\n' "${commits}" | grep -c .) commit(s) on top of it")" "${commits}")"
+		if [ "${ahead}" -gt 0 ]; then
+			head="${head:+${head}$'\n'}$(_lfrCodeViewLine range "branch" "vs ${base}" \
+				"${ahead} commit(s) on top of it")"
 		fi
 
-		# grep drops the blank line left when the worktree is clean.
-		entries="$(printf '%s\n' "${entries}" | grep .)"
-
-		if [ -z "${entries}" ]; then
+		if [ -z "${head}${commits}" ]; then
 			echo "lfrCodeView: nothing to view; ${branch} is clean and matches ${base}."
 			return 0
 		fi
@@ -1503,8 +1544,10 @@ lfrCodeView() {
 
 	# The files row opens the file search of the worktree (lfrcv -f) from the list.
 	# It is the first row, but the cursor starts on the row after it.
+	entries="${head:+${head}$'\n'}${commits}"
 	local first="${entries%%$'\t'*}"
-	entries="$(printf '%s\n%s' "$(_lfrCodeViewLine files "files" "search a file" "of the whole worktree, open it at a line")" "${entries}")"
+	head="$(_lfrCodeViewLine files "files" "search a file" "of the whole worktree, open it at a line")${head:+$'\n'${head}}"
+	entries="${head}${commits:+$'\n'${commits}}"
 
 	# fzf runs the preview in a plain shell, where none of the functions above
 	# exist, so it gets its own dispatch over the highlighted value in {1}. Its
@@ -1517,6 +1560,7 @@ lfrCodeView() {
 			commit:*) git show --color=always --stat=1000 "\${value#commit:}" ;;
 			local) git status --short ;;
 			more:*) echo "Pick this row to show 5 more files that match." ;;
+			more-commits:*) echo "Pick this row to load 50 more commits." ;;
 			files) echo "Pick this row to search a file of the whole worktree."; echo "Or type a part of a file name: the files that match show in this list."; echo "The same as: lfrcv -f, or lfrcv path:line to open a file at a line." ;;
 			file:*) awk 'NR > 300 { exit } { printf "%5d  %s\n", NR, \$0 }' "${top}/\${value#file:}" ;;
 			range) git diff --color=always --stat=1000 "${base:-HEAD}...HEAD" ;;
@@ -1548,6 +1592,16 @@ lfrCodeView() {
 		# The more row: the same list with 5 more files, on the first new file.
 		if [ "${value#more:}" != "${value}" ]; then
 			limit=$((${value#more:} + 5))
+			continue
+		fi
+
+		# The more row of the commits: the same list with 50 more, on the first new one.
+		if [ "${value#more-commits:}" != "${value}" ]; then
+			commitMax=$((${value#more-commits:} + 50))
+			_lfrCodeViewStep "read 50 more commits"
+			commits="$(_lfrCodeViewCommits "${commitMax}" "${commitTotal}" "${commitArgs[@]}")"
+			_lfrCodeViewStep
+			entries="${head}"$'\n'"${commits}"
 			continue
 		fi
 
