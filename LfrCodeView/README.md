@@ -44,7 +44,8 @@ entry, `fzf` auto-selects it and its diff opens without showing the list:
 
 | Entry | Shows |
 | --- | --- |
-| `files search a file` | The file search of the worktree, as `lfrcv -f`. `←` or `Esc` in it comes back to the list. The cursor starts on the row after it. |
+| `files search a file` | The file search of the worktree, as `lfrcv -f`. `←` or `Esc` in it comes back to the list. The cursor starts after this row and the `base` row. |
+| `base older commits` | The commits under the branch, in a list of their own. See [More commits](#more-commits). |
 | `local uncommitted` | `git diff HEAD`, then each untracked file as a diff against nothing (`git diff HEAD` cannot see those) |
 | `branch vs <base>` | `git diff <base>...HEAD`: everything the branch adds |
 | `<n> <sha> <date> <subject>` | `git show <sha>` for one commit |
@@ -77,7 +78,12 @@ commit. The row stays until the last commit is loaded.
 - On master, or on another branch that is its own base (`release-2026.q1`), the
   commits are the whole history. The row shows `older commits` with no number,
   because a count of the million commits of liferay-portal takes 1 second.
-- With `-a`, the row has no number either, and each load reads all the refs again
+- On a branch, the `base` row opens a list of the commits under the branch (the
+  history of the merge base), 50 at a time, as on master. `←` (with an empty
+  search input), `Esc`, or `q` goes back to the first list, on the `base` row. A
+  diff opened there comes back to the list of the older commits. A new branch
+  with no change also shows the `base` row.
+- With `-a`, there is no `base` row, the `more` row has no number either, and each load reads all the refs again
   (14 seconds in liferay-portal).
 - The search input searches only the commits that are loaded. The `more` row stays
   under the matches, so you can load older commits with the same text. If none

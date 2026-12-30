@@ -20,7 +20,8 @@ The tests prove that:
 - The search input lists the 5 best files from 3 characters, then a more row
   that shows 5 more, on top of the entries, with the name first, and filters the entries by the query.
 - The list shows 50 commits, and a more row loads 50 more until the last commit:
-  the history on master, and the commits on top of the base on a branch.
+  the history on master, and the commits on top of the base on a branch. The
+  base row opens the commits under the branch in a list of their own.
 - _lfrCodeViewEntryFiles lists the files of a commit, a range, and the local
   changes that still exist.
 - An argument of lfrCodeView is a file, and a path that exists opens at once at
@@ -771,7 +772,7 @@ class ClearTest(LfrCodeViewTestCase):
 
 		shown = self.stdout_in_a_terminal("LFR_CODE_VIEW_BASE=base lfrCodeView")
 
-		self.assertTrue(shown.startswith(self.CLEAR + "lfrCodeView: nothing to view"), repr(shown))
+		self.assertTrue(shown.startswith(self.CLEAR), repr(shown))
 
 	def test_nothing_is_cleared_when_stdout_is_not_a_terminal(self):
 		self.commit({"a.txt": "a\n"}, "A")
@@ -780,7 +781,7 @@ class ClearTest(LfrCodeViewTestCase):
 		result = self.bash("LFR_CODE_VIEW_BASE=base lfrCodeView")
 
 		self.assertEqual(0, result.returncode)
-		self.assertTrue(result.stdout.startswith("lfrCodeView: nothing to view"), repr(result.stdout))
+		self.assertEqual("", result.stdout)
 
 	def test_the_help_does_not_clear(self):
 		self.assertNotIn("\x1b[3J", self.stdout_in_a_terminal("lfrCodeView -h"))
@@ -948,6 +949,7 @@ class FooterClickTest(LfrCodeViewTestCase):
 		self.assertEqual("accept", self.click("view"))
 		self.assertEqual("abort", self.click("esc|q"))
 		self.assertEqual("abort", self.click("←|esc"))
+		self.assertEqual("abort", self.click("back"))
 
 	def test_view_does_nothing_with_no_row_and_other_words_do_nothing(self):
 		self.assertEqual("", self.click("view", "0"))
@@ -1110,7 +1112,9 @@ class MoreCommitsTest(LfrCodeViewTestCase):
 		entries of each list."""
 
 		cases = "".join(
-			"	%d) printf '%%s\\n' '' '%s' ;;\n" % (number, pick)
+			"	%d) %s ;;\n" % (
+				number,
+				"return 1" if pick == "LEAVE" else "printf '%%s\\n' '' '%s'" % pick)
 			for number, pick in enumerate(picks, 1))
 
 		result = self.bash(
@@ -1118,6 +1122,7 @@ class MoreCommitsTest(LfrCodeViewTestCase):
 			'	echo x >>"${LFR_TEST_ROOT}/picks"\n'
 			'	local n="$(grep -c . "${LFR_TEST_ROOT}/picks")"\n'
 			'	printf "%s\n" "$4" "$1" >"${LFR_TEST_ROOT}/pick.${n}"\n'
+			'	echo "${7}" >"${LFR_TEST_ROOT}/back.${n}"\n'
 			'	case "${n}" in\n' + cases + '	*) return 1 ;;\n	esac\n}\n' + command)
 
 		self.assertEqual(0, result.returncode, result.stderr)
@@ -1170,11 +1175,12 @@ class MoreCommitsTest(LfrCodeViewTestCase):
 		first, second = self.run_picks("more-commits:50")
 
 		self.assertEqual(
-			["files", "local", "range"],
-			[line.split("\t")[0] for line in first[1][:3]])
-		self.assertIn("60 commit(s) on top of it", first[1][2])
+			["files", "base", "local", "range"],
+			[line.split("\t")[0] for line in first[1][:4]])
+		self.assertEqual("local", first[0])
+		self.assertIn("60 commit(s) on top of it", first[1][3])
 		self.assertIn(" 10 more commits ", first[1][-1])
-		self.assertEqual(first[1][:3], second[1][:3])
+		self.assertEqual(first[1][:4], second[1][:4])
 		self.assertEqual(60, len(self.commits(second[1])))
 		self.assertTrue(second[1][-1].endswith("  Change 1"))
 
@@ -1187,10 +1193,88 @@ class MoreCommitsTest(LfrCodeViewTestCase):
 		self.assertEqual(50, len(self.commits(entries)))
 		self.assertTrue(entries[-1].startswith("commit:"))
 
-	def test_a_branch_with_no_change_has_nothing_to_view(self):
+	def test_a_branch_with_no_change_starts_on_the_base_row(self):
 		self.git("checkout", "-q", "-b", "LPD-1-fix")
 
-		self.assertIn("nothing to view", self.bash("lfrCodeView").stdout)
+		(start, entries), = self.run_picks()
+
+		self.assertEqual("base", start)
+		self.assertEqual(["files", "base"], [line.split("\t")[0] for line in entries])
+
+	def test_master_has_no_base_row(self):
+		(_, entries), = self.run_picks()
+
+		self.assertEqual(["files", "commit"], [re.split("[\t:]", line)[0] for line in entries])
+
+	def test_a_branch_with_no_common_commit_has_no_base_row(self):
+		self.git("checkout", "-q", "--orphan", "LPD-1-fix")
+		self.git("commit", "-q", "-m", "Alone")
+
+		(_, entries), = self.run_picks()
+
+		self.assertFalse([line for line in entries if line.startswith("base\t")])
+
+	def test_the_base_row_opens_the_older_commits_and_back_returns(self):
+		self.add_commits(69, "Old")
+		self.git("checkout", "-q", "-b", "LPD-1-fix")
+		self.add_commits(2)
+
+		# A commit that only master has must not show.
+		self.git("checkout", "-q", "master")
+		self.add_commits(1, "Only master")
+		self.git("checkout", "-q", "LPD-1-fix")
+
+		first, older, more, main = self.run_picks("base", "more-commits:50", "LEAVE")
+
+		self.assertEqual(50, len(older[1]) - 1)
+		self.assertTrue(older[1][0].endswith("  Old 69"), older[1][0])
+		self.assertEqual(older[1][0].split("\t")[0], older[0])
+		self.assertTrue(older[1][-1].startswith("more-commits:50\t"))
+		self.assertEqual("more-commits:50", more[0])
+		self.assertEqual(70, len(more[1]))
+		self.assertTrue(more[1][-1].endswith("  Base"))
+		self.assertEqual("base", main[0])
+		self.assertEqual(first[1], main[1])
+		self.assertEqual(
+			["0", "1", "1", "0"],
+			[
+				read(os.path.join(self.root, "back.%d" % number)).strip()
+				for number in range(1, 5)])
+
+	def test_a_diff_of_an_older_commit_comes_back_to_the_older_commits(self):
+		sha = self.git("rev-parse", "HEAD").strip()
+
+		self.git("checkout", "-q", "-b", "LPD-1-fix")
+
+		_, older, again, main = self.run_picks(
+			"base", "commit:" + sha, "LEAVE",
+			command="_lfrCodeViewPage() { return 0; }; lfrCodeView")
+
+		self.assertEqual("commit:" + sha, again[0])
+		self.assertEqual(older[1], again[1])
+		self.assertEqual("base", main[0])
+
+	def test_q_in_a_diff_of_an_older_commit_ends_it(self):
+		sha = self.git("rev-parse", "HEAD").strip()
+
+		self.git("checkout", "-q", "-b", "LPD-1-fix")
+
+		with self.assertRaises(FileNotFoundError):
+			self.run_picks(
+				"base", "commit:" + sha,
+				command="_lfrCodeViewPage() { return 1; }; lfrCodeView")
+
+	def test_left_goes_back_only_from_a_list_in_a_list(self):
+		script = '_lfrCodeViewMainPick "commit:a\tA" "${PWD}" true "" "" "" '
+
+		for back in ("0", "1"):
+			self.bash(script + back)
+
+			args = read(os.path.join(self.root, "fzf.args"))
+
+			self.assertEqual(back == "1", "--bind=left:transform:" in args)
+			self.assertEqual(back == "1", " back " in args)
+			self.assertEqual(back == "0", " quit " in args)
 
 	def test_dash_a_loads_more(self):
 		self.add_commits(55, "LPD-7 Change")

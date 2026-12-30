@@ -7,6 +7,7 @@
 # line per commit the branch adds, previewing each entry's diffstat. On master, or
 # on another branch that is its own base, it lists the whole history. The list
 # starts with 50 commits, and a more row loads 50 more, until the last commit.
+# On a branch, the base row opens a list of the commits under the branch.
 # Picking one runs `git show` / `git diff` in your pager; from there the left arrow
 # (or b) comes back to the list, on the same entry, and q ends it. So one
 # lfrCodeView reads through a whole change, diff by diff.
@@ -61,6 +62,9 @@ _lfrCodeViewHelp() {
 		previews its first lines):
 
 		  files  search a file  the file search of the worktree (as -f)
+		  base   older commits the commits under the branch, in their own list
+		                       (50 at a time). left (with an empty search
+		                       input), esc, or q goes back to the first list
 		  local  uncommitted   git diff HEAD, then each untracked file
 		  branch vs <base>     git diff <base>...HEAD, all the branch adds
 		  <sha> <date> <sub>   git show <sha>, one line per commit
@@ -334,7 +338,7 @@ _lfrCodeViewButtons() {
 # key or its label does what the key does. The other words of a footer do
 # nothing.
 _lfrCodeViewFooterClick() {
-	printf '%s\n' 'click-footer:transform:case "${FZF_CLICK_FOOTER_WORD}" in "↑"|up) echo up ;; "↓"|down) echo down ;; "→|enter"|view) [ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept ;; "←|esc"|"esc|q"|quit) echo abort ;; esac'
+	printf '%s\n' 'click-footer:transform:case "${FZF_CLICK_FOOTER_WORD}" in "↑"|up) echo up ;; "↓"|down) echo down ;; "→|enter"|view) [ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept ;; "←|esc"|"esc|q"|back|quit) echo abort ;; esac'
 }
 
 # Echo the path of a sh script that fits the keys of a view to a width. Its
@@ -1364,11 +1368,12 @@ _lfrCodeViewMatches() {
 # starts on the first file after the first N, and more-commits:N on the first
 # commit after the first N, or on the more row if none matches), $5 the query
 # to start with, $6 the number of files to show at first (5 if empty). A key in
-# the search input shows 5 again. Echoes the query on the first line and the value on the
+# the search input shows 5 again. $7 is 1 for a list that goes back to another
+# list: left then goes back too, if the search input is empty. Echoes the query on the first line and the value on the
 # second. Calls fzf directly on temp files, as _lfrCodeViewFilePick does, for
 # the speed.
 _lfrCodeViewMainPick() {
-	local entries="${1}" top="${2}" preview="${3}" start="${4}" query="${5}" limit="${6:-5}"
+	local entries="${1}" top="${2}" preview="${3}" start="${4}" query="${5}" limit="${6:-5}" back="${7:-0}"
 	local dir line output status
 
 	dir="$(mktemp -d)" || return 1
@@ -1399,6 +1404,9 @@ _lfrCodeViewMainPick() {
 	# Enter and right do nothing when no row matches, so the list stays. The list
 	# comes from the reload (--disabled), and there accept-non-empty still exits.
 	# Esc, ctrl-c, and q in an empty search input quit: left moves in the input.
+	local quit='esc|q quit'
+	[ "${back}" = "1" ] && quit='←|esc back'
+
 	local -a fzfArgs=(
 		--ansi
 		--bind='enter:transform:[ "${FZF_MATCH_COUNT}" -gt 0 ] && echo accept'
@@ -1410,7 +1418,7 @@ _lfrCodeViewMainPick() {
 		--delimiter=$'\t'
 		--disabled
 		--bind="$(_lfrCodeViewFooterClick)"
-		--footer="type: the commits, from 3 letters also the files"$'\n'"$(_lfrCodeViewButtons '↑ up' '↓ down' '→|enter view' 'esc|q quit')"
+		--footer="type: the commits, from 3 letters also the files"$'\n'"$(_lfrCodeViewButtons '↑ up' '↓ down' '→|enter view' "${quit}")"
 		--height="${height}"
 		--no-sort
 		--preview="${preview}"
@@ -1421,6 +1429,9 @@ _lfrCodeViewMainPick() {
 		--reverse
 		--with-nth=2..
 	)
+
+	[ "${back}" = "1" ] &&
+		fzfArgs+=(--bind='left:transform:[ -z "${FZF_QUERY}" ] && echo abort || echo backward-char')
 
 	# fzf starts on the list of the query, so a query kept after a view shows its
 	# files at once, and the cursor goes back to the row of the last view. pos()
@@ -1446,6 +1457,98 @@ _lfrCodeViewMainPick() {
 
 	[ "${status}" = "0" ] || return 1
 	printf '%s\n%s\n' "${output%%$'\n'*}" "$(printf '%s\n' "${output}" | sed -n 2p | cut -f1)"
+}
+
+# Show a list of commits and the diff of each pick, one after another until you
+# say stop: pick, read it, back for the list again (reopened on the same entry,
+# so going back never loses your place), quit to leave. $1 is the rows over the
+# commits, $2 the commits, $3 their total (empty if not counted), $4 the base
+# ref, $5 the top of the worktree, $6 the preview, $7 the value to start on, $8
+# 1 for a list opened from another list, and the rest the git log arguments of
+# the commits, for the more row. Returns 2 when the list is left, so the list
+# before it can come back, and 0 on q in a view.
+_lfrCodeViewLoop() {
+	local head="${1}" commits="${2}" commitTotal="${3}" base="${4}" top="${5}"
+	local preview="${6}" last="${7}" back="${8}"
+	shift 8
+
+	local entries="${head}${commits:+${head:+$'\n'}${commits}}"
+	local commitMax limit=5 picked query="" status value
+	local -a bases
+	while true; do
+		if command -v fzf >/dev/null 2>&1; then
+			picked="$(_lfrCodeViewMainPick "${entries}" "${top}" "${preview}" "${last}" "${query}" "${limit}" "${back}")" || return 2
+
+			# A new query shows 5 files again.
+			[ "${picked%%$'\n'*}" = "${query}" ] || limit=5
+			query="${picked%%$'\n'*}"
+			value="${picked#*$'\n'}"
+		else
+			value="$(printf '%s\n' "${entries}" | _lfrPick 'view> ' '' "${preview}" \
+				'up down move    right or enter view    left or esc quit    in a diff: left, esc, or b back, q quit    files row: search a file' \
+				"${last}")" || return 2
+		fi
+
+		[ -n "${value}" ] || return 2
+		last="${value}"
+
+		# The more row: the same list with 5 more files, on the first new file.
+		if [ "${value#more:}" != "${value}" ]; then
+			limit=$((${value#more:} + 5))
+			continue
+		fi
+
+		# The more row of the commits: the same list with 50 more, on the first new one.
+		if [ "${value#more-commits:}" != "${value}" ]; then
+			commitMax=$((${value#more-commits:} + 50))
+			_lfrCodeViewStep "read 50 more commits"
+			commits="$(_lfrCodeViewCommits "${commitMax}" "${commitTotal}" "$@")"
+			_lfrCodeViewStep
+			entries="${head:+${head}$'\n'}${commits}"
+			continue
+		fi
+
+		# A file found by the search input. Back comes to the list with the same
+		# query, as it does after a diff.
+		if [ "${value#file:}" != "${value}" ]; then
+			_lfrCodeViewFilePage "${top}" "${value#file:}" "" "" || break
+			continue
+		fi
+
+		if [ "${value}" = "files" ]; then
+			_lfrCodeViewFiles "" 0
+			[ "$?" = "2" ] && continue
+			break
+		fi
+
+		# The commits under the branch, in a list of their own, as on master. Back
+		# comes to this list, on the base row.
+		if [ "${value}" = "base" ]; then
+			_lfrCodeViewStep "read the commits under the branch"
+			mapfile -t bases < <(git merge-base --all "${base}" HEAD)
+			commits="$(_lfrCodeViewCommits 50 "" "${bases[@]}")"
+			_lfrCodeViewStep
+			_lfrCodeViewLoop "" "${commits}" "" "${base}" "${top}" "${preview}" \
+				"${commits%%$'\t'*}" 1 "${bases[@]}"
+			status="$?"
+			[ "${status}" = "2" ] && continue
+			break
+		fi
+
+		_lfrCodeViewPage "${value}" "${base}"
+
+		case "$?" in
+		0) ;;
+		3)
+			# o in a diff: the files of this entry, in the worktree as they are now.
+			_lfrCodeViewFiles "" 0 "${value}" "${base}"
+			[ "$?" = "2" ] || break
+			;;
+		*) break ;;
+		esac
+	done
+
+	return 0
 }
 
 lfrCodeView() {
@@ -1478,9 +1581,9 @@ lfrCodeView() {
 		return 1
 	}
 
-	# head is the rows over the commits. commitArgs, commitMax, and commitTotal are
-	# the arguments of _lfrCodeViewCommits, which the more row calls again.
-	local base="" commitMax=50 commits commitTotal="" count entries head="" top
+	# head is the rows over the commits. commitArgs and commitTotal are arguments
+	# of _lfrCodeViewCommits, which the more row calls again.
+	local base="" commits commitTotal="" count entries head="" older="" top
 	local -a commitArgs
 	top="$(git rev-parse --show-toplevel)"
 
@@ -1494,7 +1597,7 @@ lfrCodeView() {
 
 		_lfrCodeViewStep "read the commits of ${ticket} on each ref"
 		commitArgs=(--all --grep="${ticket}" --regexp-ignore-case)
-		commits="$(_lfrCodeViewCommits "${commitMax}" "" "${commitArgs[@]}")"
+		commits="$(_lfrCodeViewCommits 50 "" "${commitArgs[@]}")"
 		_lfrCodeViewStep
 
 		if [ -z "${commits}" ]; then
@@ -1521,9 +1624,11 @@ lfrCodeView() {
 		else
 			commitArgs=("${base}..HEAD")
 			commitTotal="${ahead}"
+			git merge-base "${base}" HEAD >/dev/null 2>&1 &&
+				older="$(_lfrCodeViewLine base "base" "older commits" "under the branch, not a part of it")"
 		fi
 
-		commits="$(_lfrCodeViewCommits "${commitMax}" "${commitTotal}" "${commitArgs[@]}")"
+		commits="$(_lfrCodeViewCommits 50 "${commitTotal}" "${commitArgs[@]}")"
 		_lfrCodeViewStep "3/3 read the local changes (git status)"
 		count="$(git status --porcelain | grep -c .)"
 		_lfrCodeViewStep
@@ -1535,19 +1640,16 @@ lfrCodeView() {
 			head="${head:+${head}$'\n'}$(_lfrCodeViewLine range "branch" "vs ${base}" \
 				"${ahead} commit(s) on top of it")"
 		fi
-
-		if [ -z "${head}${commits}" ]; then
-			echo "lfrCodeView: nothing to view; ${branch} is clean and matches ${base}."
-			return 0
-		fi
 	fi
 
 	# The files row opens the file search of the worktree (lfrcv -f) from the list.
-	# It is the first row, but the cursor starts on the row after it.
+	# It is the first row, and the base row is the second, but the cursor starts on
+	# the row after them. A new branch with no change has only these two rows.
 	entries="${head:+${head}$'\n'}${commits}"
 	local first="${entries%%$'\t'*}"
+	[ -n "${first}" ] || first="base"
+	head="${older}${head:+${older:+$'\n'}${head}}"
 	head="$(_lfrCodeViewLine files "files" "search a file" "of the whole worktree, open it at a line")${head:+$'\n'${head}}"
-	entries="${head}${commits:+$'\n'${commits}}"
 
 	# fzf runs the preview in a plain shell, where none of the functions above
 	# exist, so it gets its own dispatch over the highlighted value in {1}. Its
@@ -1561,6 +1663,7 @@ lfrCodeView() {
 			local) git status --short ;;
 			more:*) echo "Pick this row to show 5 more files that match." ;;
 			more-commits:*) echo "Pick this row to load 50 more commits." ;;
+			base) git log --color=always --date=short --format='%C(yellow)%h%Creset %cd %s' --max-count=50 \$(git merge-base --all "${base:-HEAD}" HEAD) ;;
 			files) echo "Pick this row to search a file of the whole worktree."; echo "Or type a part of a file name: the files that match show in this list."; echo "The same as: lfrcv -f, or lfrcv path:line to open a file at a line." ;;
 			file:*) awk 'NR > 300 { exit } { printf "%5d  %s\n", NR, \$0 }' "${top}/\${value#file:}" ;;
 			range) git diff --color=always --stat=1000 "${base:-HEAD}...HEAD" ;;
@@ -1568,68 +1671,8 @@ lfrCodeView() {
 		EOF
 	)"
 
-	# One diff after another until you say stop: pick, read it, back for the list
-	# again (reopened on the same entry, so going back never loses your place),
-	# quit to leave.
-	local value last="${first}" query="" picked limit=5
-	while true; do
-		if command -v fzf >/dev/null 2>&1; then
-			picked="$(_lfrCodeViewMainPick "${entries}" "${top}" "${preview}" "${last}" "${query}" "${limit}")" || break
-
-			# A new query shows 5 files again.
-			[ "${picked%%$'\n'*}" = "${query}" ] || limit=5
-			query="${picked%%$'\n'*}"
-			value="${picked#*$'\n'}"
-		else
-			value="$(printf '%s\n' "${entries}" | _lfrPick 'view> ' '' "${preview}" \
-				'up down move    right or enter view    left or esc quit    in a diff: left, esc, or b back, q quit    files row: search a file' \
-				"${last}")" || break
-		fi
-
-		[ -n "${value}" ] || break
-		last="${value}"
-
-		# The more row: the same list with 5 more files, on the first new file.
-		if [ "${value#more:}" != "${value}" ]; then
-			limit=$((${value#more:} + 5))
-			continue
-		fi
-
-		# The more row of the commits: the same list with 50 more, on the first new one.
-		if [ "${value#more-commits:}" != "${value}" ]; then
-			commitMax=$((${value#more-commits:} + 50))
-			_lfrCodeViewStep "read 50 more commits"
-			commits="$(_lfrCodeViewCommits "${commitMax}" "${commitTotal}" "${commitArgs[@]}")"
-			_lfrCodeViewStep
-			entries="${head}"$'\n'"${commits}"
-			continue
-		fi
-
-		# A file found by the search input. Back comes to the list with the same
-		# query, as it does after a diff.
-		if [ "${value#file:}" != "${value}" ]; then
-			_lfrCodeViewFilePage "${top}" "${value#file:}" "" "" || break
-			continue
-		fi
-
-		if [ "${value}" = "files" ]; then
-			_lfrCodeViewFiles "" 0
-			[ "$?" = "2" ] && continue
-			break
-		fi
-
-		_lfrCodeViewPage "${value}" "${base}"
-
-		case "$?" in
-		0) ;;
-		3)
-			# o in a diff: the files of this entry, in the worktree as they are now.
-			_lfrCodeViewFiles "" 0 "${value}" "${base}"
-			[ "$?" = "2" ] || break
-			;;
-		*) break ;;
-		esac
-	done
+	_lfrCodeViewLoop "${head}" "${commits}" "${commitTotal}" "${base}" "${top}" \
+		"${preview}" "${first}" 0 "${commitArgs[@]}"
 
 	return 0
 }
